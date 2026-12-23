@@ -64,7 +64,7 @@ footer{text-align:center;color:var(--muted);font-size:.85rem;padding:24px}
 <p id="authMsg" class="muted" aria-live="polite"></p>
 </form>
 <div id="signedIn" hidden><p class="muted" id="userLabel"></p><button type="button" id="signOutButton">Sign out</button></div>
-<div id="myOrders" hidden style="margin-top:16px"><h3>My orders & parcel bookings</h3><div id="orderHistory" class="muted" aria-live="polite">Loading your orders…</div><div id="parcelHistory" class="muted"></div></div>
+<div id="myOrders" hidden style="margin-top:16px"><h3>My orders & parcel bookings</h3><section class="notice" style="margin:12px 0"><strong>Notifications <span id="notificationCount"></span></strong><button type="button" id="refreshNotifications" style="margin-left:8px">Refresh</button><div id="notificationList" aria-live="polite">Loading notifications…</div></section><div id="orderHistory" class="muted" aria-live="polite">Loading your orders…</div><div id="parcelHistory" class="muted"></div></div>
 </section>
 <section class="card" id="riderApplicationPanel">
 <h2>Apply as a delivery partner</h2>
@@ -213,6 +213,7 @@ footer{text-align:center;color:var(--muted);font-size:.85rem;padding:24px}
     if (session) {
       await loadMyOrders();
       await loadParcelHistory();
+      await loadNotifications();
       const { data: profile } = await db.from("profiles").select("role").eq("id", session.user.id).maybeSingle();
       if (profile?.role === "admin") {
         adminPanel.hidden = false;
@@ -249,6 +250,23 @@ footer{text-align:center;color:var(--muted);font-size:.85rem;padding:24px}
     steps.forEach((step,i)=>{const cell=document.createElement("div");cell.className="track-step"+(i<index?" done":i===index?" current":"");const dot=document.createElement("div");dot.className="track-dot";const label=document.createElement("div");label.textContent=step.replaceAll("_"," ");cell.append(dot,label);row.append(cell);});
     wrap.append(row);return wrap;
   }
+  async function loadNotifications(){
+    const list=document.getElementById("notificationList"),count=document.getElementById("notificationCount");
+    const {data,error}=await db.from("customer_notifications").select("id,title,message,related_type,related_id,status,is_read,created_at").order("created_at",{ascending:false}).limit(30);
+    if(error){list.textContent="Notifications could not be loaded.";return;}
+    const unread=(data||[]).filter(n=>!n.is_read).length;count.textContent=unread?"("+unread+" unread)":"";
+    list.innerHTML="";if(!data?.length){list.textContent="No notifications yet. Updates will appear here when an order or parcel changes status.";return;}
+    for(const n of data){
+      const row=document.createElement("div");row.style.padding="10px 0";row.style.borderBottom="1px solid #eadfca";
+      const title=document.createElement("strong");title.textContent=n.title+(n.is_read?"":" • NEW");
+      const message=document.createElement("p");message.style.margin="5px 0";message.textContent=n.message;
+      const time=document.createElement("small");time.textContent=new Date(n.created_at).toLocaleString();
+      row.append(title,message,time);
+      if(!n.is_read){const btn=document.createElement("button");btn.type="button";btn.textContent="Mark as read";btn.style.marginLeft="10px";btn.addEventListener("click",async()=>{btn.disabled=true;const {error:updateError}=await db.from("customer_notifications").update({is_read:true}).eq("id",n.id);if(updateError){btn.disabled=false;return;}await loadNotifications();});row.append(btn);}
+      list.append(row);
+    }
+  }
+  document.getElementById("refreshNotifications").addEventListener("click",loadNotifications);
   async function loadMyOrders() {
     const target=document.getElementById("orderHistory");
     const {data,error}=await db.from("orders").select("id,created_at,status,pickup_area,delivery_area,total_paise,payment_status").eq("order_type","grocery").order("created_at",{ascending:false}).limit(20);
