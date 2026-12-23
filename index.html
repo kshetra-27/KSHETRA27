@@ -64,7 +64,16 @@ footer{text-align:center;color:var(--muted);font-size:.85rem;padding:24px}
 <p id="authMsg" class="muted" aria-live="polite"></p>
 </form>
 <div id="signedIn" hidden><p class="muted" id="userLabel"></p><button type="button" id="signOutButton">Sign out</button></div>
-<div id="myOrders" hidden style="margin-top:16px"><h3>My orders & parcel bookings</h3><section class="notice" style="margin:12px 0"><strong>Notifications <span id="notificationCount"></span></strong><button type="button" id="refreshNotifications" style="margin-left:8px">Refresh</button><div id="notificationList" aria-live="polite">Loading notifications…</div></section><div id="orderHistory" class="muted" aria-live="polite">Loading your orders…</div><div id="parcelHistory" class="muted"></div></div>
+<div id="myOrders" hidden style="margin-top:16px"><h3>My orders & parcel bookings</h3><section class="notice" style="margin:12px 0"><strong>Notifications <span id="notificationCount"></span></strong><button type="button" id="refreshNotifications" style="margin-left:8px">Refresh</button><div id="notificationList" aria-live="polite">Loading notifications…</div></section><div id="orderHistory" class="muted" aria-live="polite">Loading your orders…</div><div id="parcelHistory" class="muted"></div>
+<section class="notice" id="customerSupport" style="margin-top:16px">
+<h3>Customer support</h3><p class="muted">Create a ticket for an order, parcel, payment or account issue. Our team can reply here.</p>
+<form id="supportTicketForm">
+<label for="supportCategory">Issue type</label><select id="supportCategory"><option value="order">Grocery order</option><option value="parcel">Parcel</option><option value="payment">Payment</option><option value="account">Account</option><option value="other">Other</option></select>
+<label for="supportSubject">Subject</label><input id="supportSubject" required minlength="4" maxlength="140" placeholder="Briefly describe the issue">
+<label for="supportMessage">Message</label><textarea id="supportMessage" required minlength="1" maxlength="2000" rows="3" placeholder="Explain how we can help"></textarea>
+<button type="submit" id="supportSubmit">Submit support ticket</button><p id="supportFormStatus" class="muted" aria-live="polite"></p></form>
+<h3 style="margin-top:18px">Your support tickets</h3><button type="button" id="refreshSupportTickets">Refresh tickets</button><div id="customerSupportTickets" aria-live="polite">Loading support tickets…</div>
+</section></div>
 </section>
 <section class="card" id="riderApplicationPanel">
 <h2>Apply as a delivery partner</h2>
@@ -182,6 +191,8 @@ footer{text-align:center;color:var(--muted);font-size:.85rem;padding:24px}
 </form>
 <div id="adminRateList" class="muted" aria-live="polite"></div>
 <hr><h2>Parcel booking requests</h2><div id="adminParcelList" class="muted">Loading parcel requests…</div>
+<hr><h2>Customer support inbox</h2><p class="muted">Review customer requests, reply in the ticket thread and update ticket status. Customers see replies here after refreshing their tickets.</p>
+<div id="supportAdminStatus" class="notice" aria-live="polite">Loading support inbox…</div><button type="button" id="refreshSupportAdmin">Refresh support inbox</button><div id="supportAdminTickets" aria-live="polite"></div>
 <hr><h2>Customer ratings & feedback</h2>
 <p class="muted">All-time average ratings, rider summaries, recent customer comments and deliveries rated 1 or 2 stars.</p><p class="muted">When you create a review or change its status, the customer receives an in-app notification. Admin response drafts and internal notes are not sent.</p>
 <div id="ratingsStatus" class="notice" aria-live="polite">Loading customer ratings…</div>
@@ -256,6 +267,37 @@ footer{text-align:center;color:var(--muted);font-size:.85rem;padding:24px}
     customerLocationTimers.set(tripId,setInterval(get,15000));
   }
 
+  async function supportApi(method="GET",body=null){
+    const {data:{session}}=await db.auth.getSession();if(!session)throw new Error("Please sign in again.");
+    const response=await fetch(SUPABASE_URL+"/functions/v1/customer-support-inbox",{method,headers:{apikey:SUPABASE_PUBLISHABLE_KEY,Authorization:"Bearer "+session.access_token,...(body?{"Content-Type":"application/json"}:{})},...(body?{body:JSON.stringify(body)}:{})});
+    const result=await response.json().catch(()=>({}));if(!response.ok||!result.success)throw new Error(result.error||"Support request failed.");return result;
+  }
+  function supportThread(ticket,adminMode){
+    const box=document.createElement("article");box.className="notice";box.style.marginTop="10px";
+    const title=document.createElement("strong");title.textContent=ticket.subject+" • "+ticket.status.replaceAll("_"," ");
+    const meta=document.createElement("p");meta.className="muted";meta.textContent=(adminMode?(ticket.customer_name||"Customer")+" • ":"")+ticket.category+" • "+ticket.id.slice(0,8).toUpperCase()+" • "+new Date(ticket.created_at).toLocaleString();box.append(title,meta);
+    const thread=document.createElement("div");thread.style.margin="10px 0";
+    for(const m of ticket.messages||[]){const item=document.createElement("div");item.style.padding="8px";item.style.margin="6px 0";item.style.background=m.sender_role==="admin"?"#e7f1eb":"#fff";item.style.borderRadius="9px";
+      const who=document.createElement("strong");who.textContent=(m.sender_role==="admin"?"KSHETRA27 Support":(m.sender_name||"Customer"))+" • ";
+      const when=document.createElement("small");when.textContent=new Date(m.created_at).toLocaleString();
+      const body=document.createElement("p");body.style.whiteSpace="pre-wrap";body.style.margin="5px 0";body.textContent=m.message;item.append(who,when,body);thread.append(item);}
+    box.append(thread);
+    if(adminMode){const status=document.createElement("select");for(const s of ["open","in_progress","resolved","closed"]){const o=document.createElement("option");o.value=s;o.textContent=s.replaceAll("_"," ");if(s===ticket.status)o.selected=true;status.append(o);}
+      const reply=document.createElement("textarea");reply.rows=2;reply.maxLength=2000;reply.placeholder="Reply to customer (optional)";
+      const save=document.createElement("button");save.type="button";save.textContent="Save status / send reply";save.addEventListener("click",async()=>{save.disabled=true;try{await supportApi("POST",{action:"admin_update",ticket_id:ticket.id,status:status.value,message:reply.value.trim()});await loadAdminSupport();}catch(e){alert(e.message||"Could not update ticket.");save.disabled=false;}});box.append(status,reply,save);
+    }else if(!["resolved","closed"].includes(ticket.status)){const reply=document.createElement("textarea");reply.rows=2;reply.maxLength=2000;reply.placeholder="Add a message to this ticket";
+      const send=document.createElement("button");send.type="button";send.textContent="Send reply";send.addEventListener("click",async()=>{if(!reply.value.trim())return;send.disabled=true;try{await supportApi("POST",{action:"reply",ticket_id:ticket.id,message:reply.value.trim()});await loadCustomerSupport();}catch(e){alert(e.message||"Could not send reply.");send.disabled=false;}});box.append(reply,send);}
+    return box;
+  }
+  async function loadCustomerSupport(){const root=document.getElementById("customerSupportTickets");if(!root)return;root.textContent="Loading your support tickets…";
+    try{const result=await supportApi();root.innerHTML="";if(!result.tickets?.length){root.textContent="No support tickets yet.";return;}for(const t of result.tickets)root.append(supportThread(t,false));}catch(e){root.textContent=e.message||"Could not load support tickets.";}}
+  async function loadAdminSupport(){const root=document.getElementById("supportAdminTickets"),status=document.getElementById("supportAdminStatus");if(!root||!status)return;status.textContent="Loading customer support tickets…";
+    try{const result=await supportApi();root.innerHTML="";status.textContent="Updated "+new Date(result.generated_at).toLocaleString()+". Showing up to 100 recent tickets.";if(!result.tickets?.length){root.textContent="No customer support tickets yet.";return;}for(const t of result.tickets)root.append(supportThread(t,true));}catch(e){status.textContent=e.message||"Could not load support inbox.";}}
+  document.getElementById("supportTicketForm").addEventListener("submit",async e=>{e.preventDefault();const button=document.getElementById("supportSubmit"),status=document.getElementById("supportFormStatus");button.disabled=true;status.textContent="Submitting your support ticket…";
+    try{const result=await supportApi("POST",{action:"create_ticket",category:document.getElementById("supportCategory").value,subject:document.getElementById("supportSubject").value.trim(),message:document.getElementById("supportMessage").value.trim()});status.textContent="Ticket created: "+result.ticket.id.slice(0,8).toUpperCase()+". Our team can reply in this thread.";e.target.reset();await loadCustomerSupport();}catch(err){status.textContent=err.message||"Could not create support ticket.";}button.disabled=false;});
+  document.getElementById("refreshSupportTickets").addEventListener("click",loadCustomerSupport);
+  document.getElementById("refreshSupportAdmin").addEventListener("click",loadAdminSupport);
+
   async function refreshAccount() {
     const { data: { session } } = await db.auth.getSession();
     document.getElementById("authForm").hidden = !!session;
@@ -286,6 +328,7 @@ footer{text-align:center;color:var(--muted);font-size:.85rem;padding:24px}
         await loadAdminRates();
         await loadShopApplications();
         await loadAdminParcels();
+        await loadAdminSupport();
         await loadAdminRatings();
       }
       if (profile?.role === "shop_owner") {
@@ -295,6 +338,7 @@ footer{text-align:center;color:var(--muted);font-size:.85rem;padding:24px}
       }
       if (profile?.role === "customer") {
         document.getElementById("riderApplicationPanel").hidden = false;
+        await loadCustomerSupport();
         await loadShopApplicationStatus();
         await loadRiderApplicationStatus();
       }
