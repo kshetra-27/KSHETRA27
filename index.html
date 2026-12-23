@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KSHETRA27 — Local Delivery</title>
+<style>
+:root{--ink:#17212b;--muted:#667085;--brand:#145b45;--bg:#f5f7f5}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif;background:var(--bg);color:var(--ink)}
+header{background:var(--brand);color:white;padding:18px 5vw;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+.logo{font-size:1.35rem;font-weight:850;letter-spacing:.04em}.tag{font-size:.85rem;opacity:.9}
+main{max-width:1050px;margin:auto;padding:28px 18px 60px}
+.hero{background:linear-gradient(130deg,#145b45,#237b5c);color:white;border-radius:22px;padding:32px 26px;margin-bottom:22px}
+.eyebrow{text-transform:uppercase;letter-spacing:.12em;font-size:.75rem;font-weight:700;color:#ffe0a3}
+h1{font-size:clamp(2rem,6vw,3.3rem);line-height:1.05;margin:12px 0}
+.hero p{max-width:620px;color:#e5f2ec;line-height:1.6}
+.pills{display:flex;flex-wrap:wrap;gap:9px;margin-top:20px}.pill{background:#ffffff1c;border:1px solid #ffffff45;border-radius:999px;padding:8px 12px;font-size:.88rem}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px}
+.card{background:white;border:1px solid #e4e9e5;border-radius:18px;padding:21px;box-shadow:0 5px 18px #1a33200a}
+h2{margin:0 0 12px;font-size:1.25rem}.muted{color:var(--muted);line-height:1.55}
+label{display:block;font-weight:650;font-size:.9rem;margin:13px 0 6px}
+input,select,textarea{width:100%;padding:12px;border:1px solid #d5ddd7;border-radius:10px;font:inherit;background:white}
+button{border:0;border-radius:11px;padding:12px 16px;background:var(--brand);color:white;font-weight:750;font:inherit;cursor:pointer;margin-top:14px}
+.notice{background:#fff7e8;border:1px solid #f1d7a6;padding:13px;border-radius:12px;color:#654a1c;font-size:.9rem;line-height:1.5}
+.steps{display:grid;gap:12px}.step{display:flex;gap:12px;align-items:flex-start}.num{background:#e7f1eb;color:var(--brand);font-weight:800;border-radius:50%;width:30px;height:30px;display:grid;place-items:center;flex:none}
+footer{text-align:center;color:var(--muted);font-size:.85rem;padding:24px}
+</style>
+</head>
+<body>
+<header><div class="logo">KSHETRA27</div><div class="tag">Local delivery • Allagadda ⇄ Ahobilam</div></header>
+<main>
+<section class="hero">
+<div class="eyebrow">Local delivery, made simpler</div>
+<h1>Your parcels.<br>Our route.</h1>
+<p>Connecting Allagadda and Ahobilam with local pickup and delivery. We aim to make better use of both directions of the rider journey.</p>
+<div class="pills"><span class="pill">Allagadda ⇄ Ahobilam</span><span class="pill">Approx. 25 km one way*</span><span class="pill">Local deliveries</span></div>
+</section>
+<div class="grid">
+<section class="card">
+<h2>Request a delivery</h2>
+<p class="muted">Visual prototype only. This form does not submit, save, or send your details.</p>
+<form id="demoForm">
+<label for="from">Pickup area</label><select id="from"><option>Allagadda</option><option>Ahobilam</option></select>
+<label for="to">Delivery area</label><select id="to"><option>Ahobilam</option><option>Allagadda</option></select>
+<label for="kind">Parcel type</label><select id="kind"><option>Documents</option><option>Small parcel</option><option>Food / groceries</option><option>Other</option></select>
+<label for="notes">Delivery notes (optional)</label><textarea id="notes" rows="2" placeholder="Brief description — do not enter private details"></textarea>
+<button type="submit">Preview request</button><p id="formMsg" class="muted" aria-live="polite"></p>
+</form>
+</section>
+<section class="card">
+<h2>For delivery partners</h2>
+<p class="muted">The operating plan is to assign a rider a trip and pay for the trip—not pay separately for every parcel carried on that assigned trip.</p>
+<div class="notice"><strong>Trip economics matter.</strong> Planning assumptions: about 50 km for an Allagadda–Ahobilam–Allagadda round trip and bike mileage around 45 km/litre. Final payouts and customer prices must also account for time, maintenance and waiting.</div>
+</section>
+<section class="card">
+<h2>How it works</h2>
+<div class="steps">
+<div class="step"><span class="num">1</span><div><strong>Request pickup</strong><div class="muted">Choose pickup and delivery areas.</div></div></div>
+<div class="step"><span class="num">2</span><div><strong>Trip is planned</strong><div class="muted">Requests are grouped where practical along the route.</div></div></div>
+<div class="step"><span class="num">3</span><div><strong>Rider delivers</strong><div class="muted">The parcel is handed to the intended recipient.</div></div></div>
+</div>
+</section>
+<section class="card">
+<h2>Service areas</h2>
+<p class="muted"><strong>Allagadda</strong> — local pickups and deliveries</p>
+<p class="muted"><strong>Ahobilam</strong> — local pickups and deliveries</p>
+<p class="muted"><strong>Inter-town</strong> — Allagadda ⇄ Ahobilam, subject to route schedule and availability</p>
+</section>
+</div>
+<p class="notice" style="margin-top:18px"><strong>Prototype notice:</strong> This is not yet a live booking service. No customer data is collected. Live bookings, rider login, dispatch, database, tracking, notifications, delivery confirmation, payments, privacy/security controls and confirmed pricing still need to be implemented before public launch.</p>
+</main>
+<footer>© KSHETRA27 • Local delivery concept</footer>
+<script>
+document.getElementById('demoForm').addEventListener('submit',function(e){e.preventDefault();document.getElementById('formMsg').textContent='Preview only — no request was sent or stored.';});
+</script>
+</body></html>
