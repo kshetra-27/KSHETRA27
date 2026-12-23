@@ -748,7 +748,42 @@ footer{text-align:center;color:var(--muted);font-size:.85rem;padding:24px}
           const title=document.createElement("strong");title.textContent=detail.title(row);
           const info=document.createElement("p");info.className="muted";info.textContent=detail.info(row);
           box.append(title,info);
-          if(row.feedback){const feedback=document.createElement("p");feedback.textContent="“"+row.feedback+"”";box.append(feedback);}
+          if(row.feedback){const feedback=document.createElement("p");feedback.textContent="Customer feedback: “"+row.feedback+"”";box.append(feedback);}
+          const review=row.review||{};
+          const reviewState=document.createElement("p");reviewState.className="muted";
+          reviewState.textContent="Review status: "+(review.status||"open").replaceAll("_"," ")+" • "+(review.updated_at?"Last updated "+new Date(review.updated_at).toLocaleString():"Not yet reviewed");
+          box.append(reviewState);
+          const statusLabel=document.createElement("label");statusLabel.textContent="Review status";
+          const statusSelect=document.createElement("select");
+          for(const value of ["open","in_progress","resolved","dismissed"]){
+            const option=document.createElement("option");option.value=value;option.textContent=value.replaceAll("_"," ");
+            if((review.status||"open")===value)option.selected=true;statusSelect.append(option);
+          }
+          const responseLabel=document.createElement("label");responseLabel.textContent="Admin response draft (not sent to customer)";
+          const responseInput=document.createElement("textarea");responseInput.rows=2;responseInput.maxLength=1000;
+          responseInput.placeholder="Write a proposed response or follow-up message…";responseInput.value=review.admin_response||"";
+          const resolutionLabel=document.createElement("label");resolutionLabel.textContent="Internal resolution note";
+          const resolutionInput=document.createElement("textarea");resolutionInput.rows=2;resolutionInput.maxLength=2000;
+          resolutionInput.placeholder="Record what was checked, action taken and outcome…";resolutionInput.value=review.resolution_note||"";
+          const save=document.createElement("button");save.type="button";save.textContent="Save review";
+          const saveStatus=document.createElement("p");saveStatus.className="muted";saveStatus.setAttribute("aria-live","polite");
+          save.addEventListener("click",async()=>{
+            save.disabled=true;saveStatus.textContent="Saving review…";
+            try{
+              const {data:{session}}=await db.auth.getSession();
+              if(!session){saveStatus.textContent="Please sign in again.";save.disabled=false;return;}
+              const response=await fetch(SUPABASE_URL+"/functions/v1/admin-delivery-ratings",{
+                method:"POST",headers:{apikey:SUPABASE_PUBLISHABLE_KEY,Authorization:"Bearer "+session.access_token,"Content-Type":"application/json"},
+                body:JSON.stringify({rating_id:row.id,status:statusSelect.value,admin_response:responseInput.value,resolution_note:resolutionInput.value})
+              });
+              const result=await response.json();
+              if(!response.ok||!result.success){saveStatus.textContent="Could not save review: "+(result.error||"Please retry.");save.disabled=false;return;}
+              saveStatus.textContent="Review saved at "+new Date(result.review.updated_at).toLocaleString()+". The response is recorded internally and has not been sent.";
+              reviewState.textContent="Review status: "+result.review.status.replaceAll("_"," ")+" • Last updated "+new Date(result.review.updated_at).toLocaleString();
+            }catch(_){saveStatus.textContent="Could not connect to save this review.";}
+            save.disabled=false;
+          });
+          box.append(statusLabel,statusSelect,responseLabel,responseInput,resolutionLabel,resolutionInput,save,saveStatus);
           root.append(box);
         }
       };
