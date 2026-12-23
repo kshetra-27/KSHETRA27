@@ -3,6 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#145b45">
+<meta name="application-name" content="KSHETRA27">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="KSHETRA27">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="icon" href="./icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="./icon.svg">
 <title>KSHETRA27 — Local Delivery</title>
 <style>
 :root{--ink:#17212b;--muted:#667085;--brand:#145b45;--bg:#f5f7f5}
@@ -35,6 +43,12 @@ footer{text-align:center;color:var(--muted);font-size:.85rem;padding:24px}
 <h1>Your parcels.<br>Our route.</h1>
 <p>Grocery delivery from Allagadda to Ahobilam, return-trip parcels from Ahobilam to Allagadda, and local delivery within Allagadda.</p>
 <div class="pills"><span class="pill">Allagadda ⇄ Ahobilam</span><span class="pill">Approx. 25 km one way*</span><span class="pill">₹200 rider payout per completed round trip</span></div>
+</section>
+<section class="card" id="installAppCard" style="margin-bottom:18px">
+<h2>Install KSHETRA27 on your phone</h2>
+<p class="muted">Add KSHETRA27 to your Home Screen for an app-style experience. An internet connection is required for orders, accounts and live services.</p>
+<button type="button" id="installAppButton" hidden>Install KSHETRA27</button>
+<p id="installAppHelp" class="muted" aria-live="polite">Android: open this website in Chrome and choose Install app or Add to Home screen. iPhone: open this website in Safari, tap Share, then Add to Home Screen.</p>
 </section>
 <div class="grid">
 <section class="card">
@@ -1279,7 +1293,27 @@ footer{text-align:center;color:var(--muted);font-size:.85rem;padding:24px}
     cart.clear();
     renderCart();
     document.getElementById("checkoutForm").hidden = true;
-    loadProducts();
+    let deferredInstallPrompt=null;
+  const installButton=document.getElementById("installAppButton");
+  const installHelp=document.getElementById("installAppHelp");
+  window.addEventListener("beforeinstallprompt",event=>{
+    event.preventDefault();deferredInstallPrompt=event;installButton.hidden=false;
+    installHelp.textContent="Your browser can install KSHETRA27. Tap the button to continue.";
+  });
+  installButton.addEventListener("click",async()=>{
+    if(!deferredInstallPrompt)return;
+    deferredInstallPrompt.prompt();
+    const choice=await deferredInstallPrompt.userChoice;
+    installHelp.textContent=choice.outcome==="accepted"?"KSHETRA27 installation accepted.":"Installation was not completed.";
+    deferredInstallPrompt=null;installButton.hidden=true;
+  });
+  window.addEventListener("appinstalled",()=>{
+    installButton.hidden=true;installHelp.textContent="KSHETRA27 has been installed on this device.";
+  });
+  if("serviceWorker" in navigator){
+    window.addEventListener("load",()=>navigator.serviceWorker.register("./sw.js").catch(()=>{}));
+  }
+  loadProducts();
   });
 
   function syncParcelRoute(){const a=document.getElementById("parcelPickup"),b=document.getElementById("parcelDrop");if(a.value===b.value)b.value=a.value==="Allagadda"?"Ahobilam":"Allagadda";for(const o of b.options)o.disabled=o.value===a.value;}
