@@ -69,6 +69,36 @@ img,svg,video{max-width:100%}
  main{padding-bottom:calc(40px + env(safe-area-inset-bottom))}
 }
 
+
+/* Temple-in-the-forest visual identity */
+:root{--ink:#263329;--muted:#667568;--brand:#174b36;--bg:#f4f0e5;--temple-gold:#c99a43;--leaf:#285b3c}
+body{background:radial-gradient(ellipse at 50% 0%,#fffdf5 0%,#f4f0e5 58%,#e9e4d5 100%);color:var(--ink)}
+header{background:linear-gradient(105deg,#103b2b,#1d563b 60%,#315d3b);border-bottom:3px solid var(--temple-gold);box-shadow:0 5px 18px #122d1f30}
+.logo{color:#f5d58b;letter-spacing:.09em}
+.tag{color:#f7f0df}
+main{max-width:1120px}
+.hero{position:relative;isolation:isolate;overflow:hidden;min-height:310px;padding:42px 32px;border:1px solid #d3ad64;box-shadow:0 14px 34px #193c2924;background:
+radial-gradient(ellipse at 82% 100%,#527b45 0 13%,transparent 38%),
+radial-gradient(ellipse at 95% 90%,#294f34 0 19%,transparent 43%),
+radial-gradient(ellipse at 3% 100%,#345f3a 0 18%,transparent 43%),
+linear-gradient(115deg,#102f25 0%,#174936 48%,#284d34 100%)}
+.hero:before{content:"";position:absolute;z-index:-1;right:7%;bottom:-2px;width:clamp(150px,28%,300px);height:92%;opacity:.38;background:repeating-linear-gradient(90deg,transparent 0 12px,#e7c477 13px 15px,transparent 16px 27px),linear-gradient(180deg,#f3d28a,#b98738);clip-path:polygon(46% 0,54% 0,57% 12%,64% 12%,64% 20%,72% 20%,72% 29%,81% 29%,81% 38%,91% 38%,91% 50%,100% 50%,100% 100%,0 100%,0 50%,9% 50%,9% 38%,19% 38%,19% 29%,28% 29%,28% 20%,36% 20%,36% 12%,43% 12%)}
+.hero:after{content:"";position:absolute;z-index:-1;inset:auto 0 0;height:34%;opacity:.5;background:radial-gradient(ellipse at 8% 100%,#0a291e 0 25%,transparent 26%),radial-gradient(ellipse at 25% 100%,#0a291e 0 27%,transparent 28%),radial-gradient(ellipse at 78% 100%,#0a291e 0 29%,transparent 30%),radial-gradient(ellipse at 96% 100%,#0a291e 0 25%,transparent 26%)}
+.hero>*{position:relative;z-index:1}
+.eyebrow{color:#f1ce83}
+h1{color:#fff7e6;text-shadow:0 2px 14px #061b12}
+.hero p{color:#e5efdf}
+.pill{background:#fff1d51c;border-color:#e8c77a75;color:#fff3d7}
+.card{background:#fffdf7;border:1px solid #e1d4b7;box-shadow:0 7px 20px #42341b0c}
+h2,h3{color:#214c35}
+.notice{background:#fff6df;border-color:#e6c77e;color:#654a1c}
+.num{background:#e7eddf;color:#23563a}
+button{background:linear-gradient(135deg,#1c583d,#2e704a);box-shadow:0 2px 5px #163d2920}
+button:hover{filter:brightness(1.08)}
+input,select,textarea{border-color:#d9ceb5;background:#fffefa}
+footer{color:#6f735f}
+@media(max-width:700px){.hero{min-height:285px;padding:28px 19px}.hero:before{right:2%;width:42%;height:68%;opacity:.26}.hero p{max-width:88%}}
+
 </style>
 </head>
 <body>
