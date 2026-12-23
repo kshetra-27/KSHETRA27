@@ -414,28 +414,47 @@ footer{text-align:center;color:var(--muted);font-size:.85rem;padding:24px}
   });
   async function loadRiderTrips(){
     const target=document.getElementById("riderTripsList");
-    const {data,error}=await db.from("trips").select("id,origin_area,destination_area,scheduled_at,status,rider_payout_paise").order("scheduled_at",{ascending:false});
-    if(error){target.textContent="Could not load your assigned trips.";return;}
-    target.innerHTML="";if(!data?.length){target.textContent="No trips assigned yet.";return;}
-    for(const trip of data){
-      const card=document.createElement("div");card.className="notice";card.style.marginTop="10px";
-      const detail=document.createElement("p");detail.textContent=trip.origin_area+" → "+trip.destination_area+" → "+trip.origin_area+" • "+(trip.scheduled_at?new Date(trip.scheduled_at).toLocaleString():"Schedule pending")+" • Rider payout ₹"+(Number(trip.rider_payout_paise||0)/100)+" • "+trip.status;
-      card.append(detail);
-      if(trip.status==="assigned"||trip.status==="started"){
-        const button=document.createElement("button");button.type="button";button.textContent=trip.status==="assigned"?"Start trip":"Complete round trip";
-        button.addEventListener("click",async()=>{button.disabled=true;const {data:result,error:rpcError}=await db.rpc("rider_update_trip_status",{p_trip_id:trip.id,p_new_status:trip.status==="assigned"?"started":"completed"});if(rpcError||!result?.success){button.disabled=false;alert(rpcError?.message||"Trip update failed.");return;}if(trip.status==="started")stopRiderLocation(trip.id);await loadRiderTrips();});
-        card.append(button);
+    const {data:{session}}=await db.auth.getSession();
+    if(!session){target.textContent="Please sign in to view assigned trips.";return;}
+    try{
+      const response=await fetch(SUPABASE_URL+"/functions/v1/rider-trip-manifest",{headers:{apikey:SUPABASE_PUBLISHABLE_KEY,Authorization:"Bearer "+session.access_token}});
+      const result=await response.json();
+      if(!response.ok||!result.success){target.textContent="Could not load your assigned trips and delivery manifest.";return;}
+      const data=result.trips||[];
+      target.innerHTML="";if(!data.length){target.textContent="No trips assigned yet.";return;}
+      for(const trip of data){
+        const card=document.createElement("div");card.className="notice";card.style.marginTop="10px";
+        const detail=document.createElement("p");detail.textContent=trip.origin_area+" → "+trip.destination_area+" → "+trip.origin_area+" • "+(trip.scheduled_at?new Date(trip.scheduled_at).toLocaleString():"Schedule pending")+" • Rider payout ₹"+(Number(trip.rider_payout_paise||0)/100)+" • "+trip.status;
+        card.append(detail);
+        const manifest=(result.manifests||{})[trip.id]||{orders:[],parcels:[]};
+        const manifestTitle=document.createElement("strong");manifestTitle.textContent="Assigned deliveries ("+(manifest.orders.length+manifest.parcels.length)+")";card.append(manifestTitle);
+        for(const order of manifest.orders){
+          const item=document.createElement("p");item.className="muted";
+          const names=(order.items||[]).map(x=>x.item_name+" × "+x.quantity+" "+(x.unit||"")).join(", ");
+          item.textContent="Grocery "+order.id.slice(0,8).toUpperCase()+" • "+order.pickup_area+" → "+order.delivery_area+" • "+(names||"Items list unavailable")+" • Drop: "+order.delivery_address+" • Contact: "+order.customer_phone;
+          card.append(item);
+        }
+        for(const parcel of manifest.parcels){
+          const item=document.createElement("p");item.className="muted";
+          item.textContent="Parcel "+parcel.id.slice(0,8).toUpperCase()+" • "+parcel.parcel_stage+" • "+parcel.parcel_description+" • "+parcel.pickup_area+": "+parcel.pickup_address+" → "+parcel.delivery_area+": "+parcel.delivery_address+" • Recipient: "+parcel.recipient_name+" "+parcel.recipient_phone+" • Wait: "+parcel.waiting_minutes+" min";
+          card.append(item);
+        }
+        if(trip.status==="assigned"||trip.status==="started"){
+          const button=document.createElement("button");button.type="button";button.textContent=trip.status==="assigned"?"Start trip":"Complete round trip";
+          button.addEventListener("click",async()=>{button.disabled=true;const {data:rpcResult,error:rpcError}=await db.rpc("rider_update_trip_status",{p_trip_id:trip.id,p_new_status:trip.status==="assigned"?"started":"completed"});if(rpcError||!rpcResult?.success){button.disabled=false;alert(rpcError?.message||"Trip update failed.");return;}if(trip.status==="started")stopRiderLocation(trip.id);await loadRiderTrips();});
+          card.append(button);
+        }
+        if(trip.status==="started"){
+          const share=document.createElement("button");share.type="button";share.textContent="Start live location sharing";
+          const stop=document.createElement("button");stop.type="button";stop.textContent="Stop sharing";stop.style.marginLeft="8px";
+          const gps=document.createElement("p");gps.className="muted";gps.textContent="Location is shared with customers linked to this trip only while sharing is active.";
+          share.addEventListener("click",()=>{startRiderLocation(trip.id,gps);share.disabled=true;});
+          stop.addEventListener("click",()=>{stopRiderLocation(trip.id);share.disabled=false;gps.textContent="Location sharing stopped.";});
+          card.append(share,stop,gps);
+        }else{stopRiderLocation(trip.id);}
+        target.append(card);
       }
-      if(trip.status==="started"){
-        const share=document.createElement("button");share.type="button";share.textContent="Start live location sharing";
-        const stop=document.createElement("button");stop.type="button";stop.textContent="Stop sharing";stop.style.marginLeft="8px";
-        const gps=document.createElement("p");gps.className="muted";gps.textContent="Location is shared with customers linked to this trip only while sharing is active.";
-        share.addEventListener("click",()=>{startRiderLocation(trip.id,gps);share.disabled=true;});
-        stop.addEventListener("click",()=>{stopRiderLocation(trip.id);share.disabled=false;gps.textContent="Location sharing stopped.";});
-        card.append(share,stop,gps);
-      } else { stopRiderLocation(trip.id); }
-      target.append(card);
-    }
+    }catch(_){target.textContent="Could not connect to your rider trip manifest.";}
   }
 
   async function loadShopApplicationStatus() {
