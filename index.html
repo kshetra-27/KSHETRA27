@@ -67,10 +67,34 @@ footer{text-align:center;color:var(--muted);font-size:.85rem;padding:24px}
 <p class="muted"><strong>Inter-town</strong> — Allagadda ⇄ Ahobilam, subject to route schedule and availability</p>
 </section>
 </div>
-<p class="notice" style="margin-top:18px"><strong>Prototype notice:</strong> This is not yet a live booking service. No customer data is collected. Live bookings, rider login, dispatch, database, tracking, notifications, delivery confirmation, payments, privacy/security controls and confirmed pricing still need to be implemented before public launch.</p>
+
+<section class="card" style="margin-top:18px" id="groceries">
+<h2>🛒 Shop Groceries</h2>
+<p class="muted">Browse everyday essentials. These are sample products and indicative demo prices only; local shop stock and final prices are not connected yet.</p>
+<div class="grid" id="productGrid">
+<div class="card"><strong>🍚 Rice (1 kg)</strong><p class="muted">Everyday grocery</p><strong>₹65</strong><br><button type="button" onclick="addItem('Rice (1 kg)',65)">Add to cart</button></div>
+<div class="card"><strong>🥛 Milk (500 ml)</strong><p class="muted">Dairy</p><strong>₹30</strong><br><button type="button" onclick="addItem('Milk (500 ml)',30)">Add to cart</button></div>
+<div class="card"><strong>🍞 Bread (1 pack)</strong><p class="muted">Bakery</p><strong>₹40</strong><br><button type="button" onclick="addItem('Bread (1 pack)',40)">Add to cart</button></div>
+<div class="card"><strong>🥚 Eggs (6)</strong><p class="muted">Daily essentials</p><strong>₹45</strong><br><button type="button" onclick="addItem('Eggs (6)',45)">Add to cart</button></div>
+<div class="card"><strong>🧅 Onion (1 kg)</strong><p class="muted">Vegetables</p><strong>₹40</strong><br><button type="button" onclick="addItem('Onion (1 kg)',40)">Add to cart</button></div>
+<div class="card"><strong>🥔 Potato (1 kg)</strong><p class="muted">Vegetables</p><strong>₹35</strong><br><button type="button" onclick="addItem('Potato (1 kg)',35)">Add to cart</button></div>
+<div class="card"><strong>🍅 Tomato (1 kg)</strong><p class="muted">Vegetables</p><strong>₹40</strong><br><button type="button" onclick="addItem('Tomato (1 kg)',40)">Add to cart</button></div>
+<div class="card"><strong>🫒 Cooking oil (1 L)</strong><p class="muted">Kitchen essentials</p><strong>₹150</strong><br><button type="button" onclick="addItem('Cooking oil (1 L)',150)">Add to cart</button></div>
+<div class="card"><strong>🍬 Sugar (1 kg)</strong><p class="muted">Kitchen essentials</p><strong>₹48</strong><br><button type="button" onclick="addItem('Sugar (1 kg)',48)">Add to cart</button></div>
+</div>
+<div class="notice" style="margin-top:16px"><strong>Your demo cart</strong><p id="cartItems" class="muted">No items added yet.</p><strong id="cartTotal">Total: ₹0</strong><br><button type="button" onclick="previewGroceryOrder()">Preview grocery order</button><p id="cartMsg" class="muted" aria-live="polite"></p></div>
+</section>\n<p class="notice" style="margin-top:18px"><strong>Prototype notice:</strong> This is not yet a live booking service. No customer data is collected. Live bookings, rider login, dispatch, database, tracking, notifications, delivery confirmation, payments, privacy/security controls and confirmed pricing still need to be implemented before public launch.</p>
 </main>
 <footer>© KSHETRA27 • Local delivery concept</footer>
 <script>
+const cart = {};
+function addItem(name,price){cart[name]=(cart[name]||{price:price,qty:0});cart[name].qty++;renderCart();}
+function renderCart(){
+ const names=Object.keys(cart);
+ document.getElementById('cartItems').textContent=names.length?names.map(n=>n+' × '+cart[n].qty+' — ₹'+(cart[n].price*cart[n].qty)).join(' | '):'No items added yet.';
+ document.getElementById('cartTotal').textContent='Total: ₹'+names.reduce((s,n)=>s+cart[n].price*cart[n].qty,0);
+}
+function previewGroceryOrder(){const names=Object.keys(cart);document.getElementById('cartMsg').textContent=names.length?'Demo only — your cart is not sent to a shop or saved. Live ordering will be connected later.':'Please add at least one item.';}
 document.getElementById('demoForm').addEventListener('submit',function(e){e.preventDefault();document.getElementById('formMsg').textContent='Preview only — no request was sent or stored.';});
 </script>
 </body></html>
