@@ -194,7 +194,45 @@ footer{text-align:center;color:var(--muted);font-size:.85rem;padding:24px}
   const { createClient } = window.supabase;
   const db = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY);
   const cart = new Map();
+  const riderGeoWatches = new Map();
+  const customerLocationTimers = new Map();
   const money = (paise) => "₹" + (Number(paise || 0) / 100).toFixed(2);
+
+  function stopRiderLocation(tripId){
+    const watch=riderGeoWatches.get(tripId);
+    if(watch!==undefined){navigator.geolocation?.clearWatch(watch);riderGeoWatches.delete(tripId);}
+  }
+  function startRiderLocation(tripId,message){
+    if(!navigator.geolocation){message.textContent="This browser does not support GPS location.";return;}
+    if(riderGeoWatches.has(tripId)){message.textContent="Live location sharing is already active.";return;}
+    message.textContent="Requesting GPS permission… Keep this page open during the trip.";
+    let lastSent=0;
+    const watch=navigator.geolocation.watchPosition(async pos=>{
+      const now=Date.now();if(now-lastSent<12000)return;lastSent=now;
+      const {data,error}=await db.rpc("rider_update_trip_location",{p_trip_id:tripId,p_latitude:pos.coords.latitude,p_longitude:pos.coords.longitude,p_accuracy_m:pos.coords.accuracy});
+      if(error||!data?.success){message.textContent="Location update failed: "+(error?.message||"Trip may no longer be active.");stopRiderLocation(tripId);return;}
+      message.textContent="Sharing live location • accuracy about "+Math.round(pos.coords.accuracy)+" m • updated "+new Date().toLocaleTimeString();
+    },err=>{message.textContent="GPS unavailable: "+err.message;stopRiderLocation(tripId);},{enableHighAccuracy:true,maximumAge:5000,timeout:20000});
+    riderGeoWatches.set(tripId,watch);
+  }
+  function addCustomerLiveLocation(box,tripId){
+    if(!tripId)return;
+    const area=document.createElement("div");area.style.marginTop="10px";
+    const heading=document.createElement("strong");heading.textContent="Rider live location";
+    const status=document.createElement("p");status.textContent="Waiting for rider location…";
+    const map=document.createElement("a");map.target="_blank";map.rel="noopener noreferrer";map.textContent="Open rider location in Google Maps";map.hidden=true;
+    const refresh=document.createElement("button");refresh.type="button";refresh.textContent="Refresh location";
+    const get=async()=>{
+      const {data,error}=await db.rpc("customer_get_trip_location",{p_trip_id:tripId});
+      if(error){status.textContent="Live location is not available for this booking.";map.hidden=true;return;}
+      if(!data?.length){status.textContent="Waiting for rider to share location. Location is shown only while the trip is active.";map.hidden=true;return;}
+      const loc=data[0];status.textContent="Last updated "+new Date(loc.updated_at).toLocaleTimeString()+" • accuracy about "+Math.round(loc.accuracy_m||0)+" m";
+      map.href="https://www.google.com/maps?q="+encodeURIComponent(loc.latitude+","+loc.longitude);map.hidden=false;
+    };
+    refresh.addEventListener("click",get);area.append(heading,status,map,refresh);box.append(area);get();
+    if(customerLocationTimers.has(tripId))clearInterval(customerLocationTimers.get(tripId));
+    customerLocationTimers.set(tripId,setInterval(get,15000));
+  }
 
   async function refreshAccount() {
     const { data: { session } } = await db.auth.getSession();
@@ -269,7 +307,7 @@ footer{text-align:center;color:var(--muted);font-size:.85rem;padding:24px}
   document.getElementById("refreshNotifications").addEventListener("click",loadNotifications);
   async function loadMyOrders() {
     const target=document.getElementById("orderHistory");
-    const {data,error}=await db.from("orders").select("id,created_at,status,pickup_area,delivery_area,total_paise,payment_status").eq("order_type","grocery").order("created_at",{ascending:false}).limit(20);
+    const {data,error}=await db.from("orders").select("id,trip_id,created_at,status,pickup_area,delivery_area,total_paise,payment_status").eq("order_type","grocery").order("created_at",{ascending:false}).limit(20);
     if(error){target.textContent="Your grocery order tracking could not be loaded.";return;}
     target.innerHTML="<h3>Grocery order tracking</h3>";
     if(!data?.length){target.append("No grocery orders yet.");return;}
@@ -280,7 +318,7 @@ footer{text-align:center;color:var(--muted);font-size:.85rem;padding:24px}
       const detail=document.createElement("p");detail.textContent=order.pickup_area+" → "+order.delivery_area+" • "+money(order.total_paise);
       const state=document.createElement("p");state.textContent="Current status: "+order.status.replaceAll("_"," ");
       const payment=document.createElement("small");payment.textContent="Payment: "+order.payment_status.replaceAll("_"," ")+" • "+new Date(order.created_at).toLocaleString();
-      item.append(id,detail,trackingTimeline(order.status,steps),state,payment);target.append(item);
+      item.append(id,detail,trackingTimeline(order.status,steps),state,payment);if(order.trip_id&&order.status!=="delivered"&&order.status!=="cancelled")addCustomerLiveLocation(item,order.trip_id);target.append(item);
     }
   }
 
@@ -369,9 +407,17 @@ footer{text-align:center;color:var(--muted);font-size:.85rem;padding:24px}
       card.append(detail);
       if(trip.status==="assigned"||trip.status==="started"){
         const button=document.createElement("button");button.type="button";button.textContent=trip.status==="assigned"?"Start trip":"Complete round trip";
-        button.addEventListener("click",async()=>{button.disabled=true;const {data:result,error:rpcError}=await db.rpc("rider_update_trip_status",{p_trip_id:trip.id,p_new_status:trip.status==="assigned"?"started":"completed"});if(rpcError||!result?.success){button.disabled=false;alert(rpcError?.message||"Trip update failed.");return;}await loadRiderTrips();});
+        button.addEventListener("click",async()=>{button.disabled=true;const {data:result,error:rpcError}=await db.rpc("rider_update_trip_status",{p_trip_id:trip.id,p_new_status:trip.status==="assigned"?"started":"completed"});if(rpcError||!result?.success){button.disabled=false;alert(rpcError?.message||"Trip update failed.");return;}if(trip.status==="started")stopRiderLocation(trip.id);await loadRiderTrips();});
         card.append(button);
       }
+      if(trip.status==="started"){
+        const share=document.createElement("button");share.type="button";share.textContent="Start live location sharing";
+        const stop=document.createElement("button");stop.type="button";stop.textContent="Stop sharing";stop.style.marginLeft="8px";
+        const gps=document.createElement("p");gps.className="muted";gps.textContent="Location is shared with customers linked to this trip only while sharing is active.";
+        share.addEventListener("click",()=>{startRiderLocation(trip.id,gps);share.disabled=true;});
+        stop.addEventListener("click",()=>{stopRiderLocation(trip.id);share.disabled=false;gps.textContent="Location sharing stopped.";});
+        card.append(share,stop,gps);
+      } else { stopRiderLocation(trip.id); }
       target.append(card);
     }
   }
@@ -668,10 +714,10 @@ footer{text-align:center;color:var(--muted);font-size:.85rem;padding:24px}
     msg.textContent="Booking submitted. Reference "+data.id.slice(0,8).toUpperCase()+". The final fee and schedule will be confirmed before dispatch.";e.target.reset();syncParcelRoute();await loadParcelHistory();
   });
   async function loadParcelHistory(){
-    const el=document.getElementById("parcelHistory");const {data,error}=await db.from("parcel_requests").select("id,pickup_area,delivery_area,parcel_stage,status,quoted_fee_paise,created_at,updated_at").order("created_at",{ascending:false}).limit(20);
+    const el=document.getElementById("parcelHistory");const {data,error}=await db.from("parcel_requests").select("id,trip_id,pickup_area,delivery_area,parcel_stage,status,quoted_fee_paise,created_at,updated_at").order("created_at",{ascending:false}).limit(20);
     if(error){el.textContent="Could not load parcel tracking.";return;}el.innerHTML="<h3>Parcel tracking</h3>";if(!data?.length){el.append("No parcel bookings yet.");return;}
     const steps=["requested","quoted","accepted","assigned","picked_up","in_transit","delivered"];
-    for(const x of data){const box=document.createElement("div");box.className="notice";box.style.marginTop="8px";const title=document.createElement("strong");title.textContent="Parcel "+x.id.slice(0,8).toUpperCase();const detail=document.createElement("p");detail.textContent=x.pickup_area+" → "+x.delivery_area+" • "+x.parcel_stage.replaceAll("_"," ")+" • "+(x.quoted_fee_paise==null?"Fee awaiting confirmation":money(x.quoted_fee_paise));const state=document.createElement("p");state.textContent="Current status: "+x.status.replaceAll("_"," ")+" • Updated "+new Date(x.updated_at||x.created_at).toLocaleString();box.append(title,detail,trackingTimeline(x.status,steps),state);el.append(box);}
+    for(const x of data){const box=document.createElement("div");box.className="notice";box.style.marginTop="8px";const title=document.createElement("strong");title.textContent="Parcel "+x.id.slice(0,8).toUpperCase();const detail=document.createElement("p");detail.textContent=x.pickup_area+" → "+x.delivery_area+" • "+x.parcel_stage.replaceAll("_"," ")+" • "+(x.quoted_fee_paise==null?"Fee awaiting confirmation":money(x.quoted_fee_paise));const state=document.createElement("p");state.textContent="Current status: "+x.status.replaceAll("_"," ")+" • Updated "+new Date(x.updated_at||x.created_at).toLocaleString();box.append(title,detail,trackingTimeline(x.status,steps),state);if(x.trip_id&&x.status!=="delivered"&&x.status!=="cancelled")addCustomerLiveLocation(box,x.trip_id);el.append(box);}
   }
   async function parcelAdminCall(method,body){const {data:{session}}=await db.auth.getSession();return fetch(SUPABASE_URL+"/functions/v1/admin-parcel-requests",{method,headers:{"apikey":SUPABASE_PUBLISHABLE_KEY,"Authorization":"Bearer "+session.access_token,"Content-Type":"application/json"},...(body?{body:JSON.stringify(body)}:{})});}
   async function loadAdminParcels(){const el=document.getElementById("adminParcelList"),res=await parcelAdminCall("GET"),out=await res.json();if(!res.ok||!out.success){el.textContent="Could not load parcel requests.";return;}el.innerHTML="";if(!out.requests?.length){el.textContent="No open parcel requests.";return;}for(const p of out.requests){const box=document.createElement("div");box.className="notice";box.style.marginTop="10px";const d=document.createElement("p");d.textContent=p.id.slice(0,8).toUpperCase()+" • "+p.pickup_area+" → "+p.delivery_area+" • "+p.parcel_stage+" • "+p.parcel_description+" • Waiting "+p.waiting_minutes+" min • "+p.pickup_address+" → "+p.delivery_address+" • Recipient "+p.recipient_name+" "+p.recipient_phone;const fee=document.createElement("input");fee.type="number";fee.min="0";fee.step="1";fee.placeholder="Confirmed fee ₹";fee.value=p.quoted_fee_paise==null?"":String(p.quoted_fee_paise/100);const status=document.createElement("select");for(const s of ["quoted","accepted","assigned","picked_up","in_transit","delivered","cancelled"]){const o=document.createElement("option");o.value=s;o.textContent=s.replaceAll("_"," ");if(s===p.status)o.selected=true;status.append(o);}const save=document.createElement("button");save.textContent="Save parcel update";save.type="button";save.addEventListener("click",async()=>{save.disabled=true;const v=await parcelAdminCall("POST",{action:"update",id:p.id,status:status.value,fee_rupees:fee.value===""?null:Number(fee.value)});const result=await v.json();save.disabled=false;if(!v.ok||!result.success){alert(result.error||"Update failed");return;}await loadAdminParcels();});box.append(d,fee,status,save);el.append(box);}}
