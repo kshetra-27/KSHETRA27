@@ -57,6 +57,7 @@ footer{text-align:center;color:var(--muted);font-size:.85rem;padding:24px}
 <p id="authMsg" class="muted" aria-live="polite"></p>
 </form>
 <div id="signedIn" hidden><p class="muted" id="userLabel"></p><button type="button" id="signOutButton">Sign out</button></div>
+<div id="myOrders" hidden style="margin-top:16px"><h3>My grocery orders</h3><div id="orderHistory" class="muted" aria-live="polite">Loading your orders…</div></div>
 </section>
 <section class="card">
 <h2>For delivery partners</h2>
@@ -110,6 +111,40 @@ footer{text-align:center;color:var(--muted);font-size:.85rem;padding:24px}
     document.getElementById("authForm").hidden = !!session;
     document.getElementById("signedIn").hidden = !session;
     document.getElementById("userLabel").textContent = session ? "Signed in as " + (session.user.email || "customer") : "";
+    document.getElementById("myOrders").hidden = !session;
+    if (session) await loadMyOrders();
+  }
+
+  async function loadMyOrders() {
+    const target = document.getElementById("orderHistory");
+    const { data, error } = await db.from("orders")
+      .select("id,created_at,status,pickup_area,delivery_area,total_paise,payment_status")
+      .eq("order_type", "grocery")
+      .order("created_at", { ascending: false })
+      .limit(20);
+    if (error) {
+      target.textContent = "Your order history could not be loaded right now.";
+      return;
+    }
+    if (!data || data.length === 0) {
+      target.textContent = "You have no grocery orders yet.";
+      return;
+    }
+    target.innerHTML = "";
+    for (const order of data) {
+      const item = document.createElement("div");
+      item.className = "notice";
+      item.style.marginTop = "8px";
+      const id = document.createElement("strong");
+      id.textContent = "Order " + order.id.slice(0, 8).toUpperCase();
+      const detail = document.createElement("p");
+      detail.className = "muted";
+      detail.textContent = order.pickup_area + " → " + order.delivery_area + " • " + money(order.total_paise) + " • " + order.status.replaceAll("_", " ");
+      const payment = document.createElement("small");
+      payment.textContent = "Payment: " + order.payment_status.replaceAll("_", " ") + " • " + new Date(order.created_at).toLocaleString();
+      item.append(id, detail, payment);
+      target.append(item);
+    }
   }
 
   document.getElementById("authForm").addEventListener("submit", async (event) => {
