@@ -120,3 +120,24 @@ begin
 end; $$;
 revoke all on function public.rider_complete_delivery(text,uuid,text,text,uuid) from public,anon,authenticated;
 grant execute on function public.rider_complete_delivery(text,uuid,text,text,uuid) to service_role;
+-- Do not let a rider complete the round trip while any assigned delivery remains open.
+create or replace function public.rider_update_trip_status(p_trip_id uuid,p_new_status public.trip_status)
+returns jsonb language plpgsql security definer set search_path=''
+as $$
+declare t public.trips%rowtype;
+begin
+ select * into t from public.trips where id=p_trip_id and rider_id=(select auth.uid()) for update;
+ if not found then raise exception 'TRIP_NOT_FOUND'; end if;
+ if not ((t.status='assigned' and p_new_status='started') or (t.status='started' and p_new_status='completed')) then
+   raise exception 'INVALID_TRIP_STATUS_TRANSITION';
+ end if;
+ if p_new_status='completed' and (
+   exists(select 1 from public.orders o where o.trip_id=t.id and o.status<>'delivered' and o.status<>'cancelled')
+   or exists(select 1 from public.parcel_requests p where p.trip_id=t.id and p.status<>'delivered' and p.status<>'cancelled')
+ ) then raise exception 'PENDING_DELIVERIES_REMAIN'; end if;
+ update public.trips set status=p_new_status where id=t.id;
+ return jsonb_build_object('success',true,'status',p_new_status);
+end;
+$$;
+revoke all on function public.rider_update_trip_status(uuid,public.trip_status) from public,anon;
+grant execute on function public.rider_update_trip_status(uuid,public.trip_status) to authenticated;
