@@ -325,8 +325,9 @@ footer{text-align:center;color:var(--muted);font-size:.85rem;padding:24px}
   }
   async function loadApprovedRiders(){
     const select=document.getElementById("tripRiderSelect");select.innerHTML="";
-    const {data,error}=await db.from("profiles").select("id,full_name,phone").eq("role","rider").order("full_name");
-    if(error||!data?.length){const o=document.createElement("option");o.value="";o.textContent="No approved riders yet";select.append(o);return;}
+    const res=await adminRiderRequest("GET"),out=await res.json();
+    const data=out.approved_riders||[];
+    if(!res.ok||!out.success||!data.length){const o=document.createElement("option");o.value="";o.textContent="No approved riders yet";select.append(o);return;}
     for(const rider of data){const o=document.createElement("option");o.value=rider.id;o.textContent=(rider.full_name||"Rider")+" • "+(rider.phone||"");select.append(o);}
   }
   document.getElementById("adminCreateTripForm").addEventListener("submit",async(e)=>{
