@@ -1,8 +1,27 @@
 -- KSHETRA27 delivery PIN and proof-of-delivery workflow.
-alter table public.orders add column if not exists delivery_pin text;
-alter table public.orders add column if not exists delivery_pin_attempts integer not null default 0 check (delivery_pin_attempts between 0 and 5);
-alter table public.parcel_requests add column if not exists delivery_pin text;
-alter table public.parcel_requests add column if not exists delivery_pin_attempts integer not null default 0 check (delivery_pin_attempts between 0 and 5);
+-- PIN challenges are kept in a separate customer-readable table so riders cannot read them.
+alter table public.orders drop column if exists delivery_pin;
+alter table public.orders drop column if exists delivery_pin_attempts;
+alter table public.parcel_requests drop column if exists delivery_pin;
+alter table public.parcel_requests drop column if exists delivery_pin_attempts;
+
+create table if not exists public.delivery_challenges (
+ id uuid primary key default gen_random_uuid(),
+ booking_kind text not null check (booking_kind in ('order','parcel')),
+ order_id uuid unique references public.orders(id) on delete cascade,
+ parcel_id uuid unique references public.parcel_requests(id) on delete cascade,
+ customer_id uuid not null references public.profiles(id),
+ trip_id uuid not null references public.trips(id),
+ pin text not null check (pin ~ '^[0-9]{6}$'),
+ attempts integer not null default 0 check (attempts between 0 and 5),
+ created_at timestamptz not null default now(),
+ constraint delivery_challenge_one_booking check ((order_id is not null)::int + (parcel_id is not null)::int = 1)
+);
+alter table public.delivery_challenges enable row level security;
+revoke all on public.delivery_challenges from anon,authenticated;
+grant select on public.delivery_challenges to authenticated;
+drop policy if exists delivery_challenge_customer_read on public.delivery_challenges;
+create policy delivery_challenge_customer_read on public.delivery_challenges for select to authenticated using (customer_id=(select auth.uid()));
 
 create table if not exists public.delivery_proofs (
  id uuid primary key default gen_random_uuid(),
@@ -23,7 +42,6 @@ create policy delivery_proof_customer_read on public.delivery_proofs for select 
 drop policy if exists delivery_proof_rider_read on public.delivery_proofs;
 create policy delivery_proof_rider_read on public.delivery_proofs for select to authenticated using (rider_id=(select auth.uid()));
 
--- Replace the dispatch RPCs so each assignment creates a fresh, non-guessable 6-digit customer PIN.
 create or replace function public.admin_dispatch_assign_order(p_order_id uuid,p_trip_id uuid)
 returns jsonb language plpgsql security definer set search_path=''
 as $$
@@ -38,7 +56,8 @@ begin
  if t.origin_area <> 'Allagadda' or t.destination_area <> 'Ahobilam' then raise exception 'TRIP_ROUTE_NOT_SUPPORTED'; end if;
  pin:=translate(substr(replace(gen_random_uuid()::text,'-',''),1,6),'abcdef','012345');
  insert into public.trip_assignments(trip_id,order_id) values(p_trip_id,p_order_id);
- update public.orders set trip_id=p_trip_id,status='assigned',delivery_pin=pin,delivery_pin_attempts=0 where id=p_order_id;
+ update public.orders set trip_id=p_trip_id,status='assigned' where id=p_order_id;
+ insert into public.delivery_challenges(booking_kind,order_id,customer_id,trip_id,pin) values('order',p_order_id,o.customer_id,p_trip_id,pin);
  return jsonb_build_object('success',true,'order_id',p_order_id,'trip_id',p_trip_id);
 end; $$;
 revoke all on function public.admin_dispatch_assign_order(uuid,uuid) from public,anon,authenticated;
@@ -57,43 +76,46 @@ begin
  if not found or t.status <> 'assigned' then raise exception 'TRIP_NOT_AVAILABLE'; end if;
  if t.origin_area <> 'Allagadda' or t.destination_area <> 'Ahobilam' then raise exception 'TRIP_ROUTE_NOT_SUPPORTED'; end if;
  pin:=translate(substr(replace(gen_random_uuid()::text,'-',''),1,6),'abcdef','012345');
- update public.parcel_requests set trip_id=p_trip_id,status='assigned',delivery_pin=pin,delivery_pin_attempts=0,updated_at=now() where id=p_parcel_id;
+ update public.parcel_requests set trip_id=p_trip_id,status='assigned',updated_at=now() where id=p_parcel_id;
+ insert into public.delivery_challenges(booking_kind,parcel_id,customer_id,trip_id,pin) values('parcel',p_parcel_id,p.customer_id,p_trip_id,pin);
  return jsonb_build_object('success',true,'parcel_id',p_parcel_id,'trip_id',p_trip_id);
 end; $$;
 revoke all on function public.admin_dispatch_assign_parcel(uuid,uuid) from public,anon,authenticated;
 grant execute on function public.admin_dispatch_assign_parcel(uuid,uuid) to service_role;
 
--- Service-role-only atomic verification, state transition and proof creation.
 create or replace function public.rider_complete_delivery(p_kind text,p_booking_id uuid,p_pin text,p_recipient_name text,p_rider_id uuid)
 returns jsonb language plpgsql security definer set search_path=''
 as $$
-declare trip_id uuid; customer_id uuid; current_status text; expected_pin text; attempts integer;
+declare trip_id uuid; customer_id uuid; current_status text; expected_pin text; attempts integer; challenge_id uuid;
 begin
  if p_kind='order' then
-  select o.trip_id,o.customer_id,o.status::text,o.delivery_pin,o.delivery_pin_attempts into trip_id,customer_id,current_status,expected_pin,attempts
-  from public.orders o where o.id=p_booking_id and o.order_type='grocery' for update;
+  select o.trip_id,o.customer_id,o.status::text into trip_id,customer_id,current_status from public.orders o where o.id=p_booking_id and o.order_type='grocery' for update;
  elsif p_kind='parcel' then
-  select p.trip_id,p.customer_id,p.status,p.delivery_pin,p.delivery_pin_attempts into trip_id,customer_id,current_status,expected_pin,attempts
-  from public.parcel_requests p where p.id=p_booking_id for update;
+  select p.trip_id,p.customer_id,p.status into trip_id,customer_id,current_status from public.parcel_requests p where p.id=p_booking_id for update;
  else return jsonb_build_object('success',false,'error','INVALID_BOOKING_TYPE'); end if;
  if trip_id is null then return jsonb_build_object('success',false,'error','BOOKING_NOT_ASSIGNED'); end if;
+ if p_kind='order' then
+  select id,pin,attempts into challenge_id,expected_pin,attempts from public.delivery_challenges where order_id=p_booking_id and booking_kind='order' for update;
+ else
+  select id,pin,attempts into challenge_id,expected_pin,attempts from public.delivery_challenges where parcel_id=p_booking_id and booking_kind='parcel' for update;
+ end if;
+ if challenge_id is null then return jsonb_build_object('success',false,'error','PIN_NOT_AVAILABLE'); end if;
  if attempts>=5 then return jsonb_build_object('success',false,'error','PIN_ATTEMPTS_EXCEEDED'); end if;
- if expected_pin is null then return jsonb_build_object('success',false,'error','PIN_NOT_AVAILABLE'); end if;
  if expected_pin<>p_pin then
-  if p_kind='order' then update public.orders set delivery_pin_attempts=delivery_pin_attempts+1 where id=p_booking_id;
-  else update public.parcel_requests set delivery_pin_attempts=delivery_pin_attempts+1 where id=p_booking_id; end if;
+  update public.delivery_challenges set attempts=attempts+1 where id=challenge_id;
   return jsonb_build_object('success',false,'error','INVALID_DELIVERY_PIN','attempts_remaining',4-attempts);
  end if;
  if length(trim(coalesce(p_recipient_name,'')))<2 or length(trim(p_recipient_name))>120 then return jsonb_build_object('success',false,'error','INVALID_RECIPIENT_NAME'); end if;
  if current_status not in ('assigned','picked_up','in_transit') then return jsonb_build_object('success',false,'error','BOOKING_NOT_DELIVERABLE'); end if;
  if not exists(select 1 from public.trips t where t.id=trip_id and t.rider_id=p_rider_id and t.status='started') then return jsonb_build_object('success',false,'error','RIDER_NOT_ASSIGNED_TO_ACTIVE_TRIP'); end if;
  if p_kind='order' then
-  update public.orders set status='delivered',delivery_pin=null where id=p_booking_id;
+  update public.orders set status='delivered' where id=p_booking_id;
   insert into public.delivery_proofs(order_id,customer_id,rider_id,trip_id,recipient_name) values(p_booking_id,customer_id,p_rider_id,trip_id,trim(p_recipient_name));
  else
-  update public.parcel_requests set status='delivered',delivery_pin=null,updated_at=now() where id=p_booking_id;
+  update public.parcel_requests set status='delivered',updated_at=now() where id=p_booking_id;
   insert into public.delivery_proofs(parcel_id,customer_id,rider_id,trip_id,recipient_name) values(p_booking_id,customer_id,p_rider_id,trip_id,trim(p_recipient_name));
  end if;
+ delete from public.delivery_challenges where id=challenge_id;
  return jsonb_build_object('success',true,'delivered_at',now());
 end; $$;
 revoke all on function public.rider_complete_delivery(text,uuid,text,text,uuid) from public,anon,authenticated;
