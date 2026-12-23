@@ -1,9 +1,9 @@
 import {createClient} from "npm:@supabase/supabase-js@2";
-const cors={"Access-Control-Allow-Origin":"https://sudharshan040701-ship-it.github.io","Access-Control-Allow-Headers":"authorization, apikey, content-type, x-client-info","Access-Control-Allow-Methods":"GET, OPTIONS","Vary":"Origin"};
+const cors={"Access-Control-Allow-Origin":"https://sudharshan040701-ship-it.github.io","Access-Control-Allow-Headers":"authorization, apikey, content-type, x-client-info","Access-Control-Allow-Methods":"GET, POST, OPTIONS","Vary":"Origin"};
 const json=(body:unknown,status=200)=>new Response(JSON.stringify(body),{status,headers:{...cors,"Content-Type":"application/json"}});
 Deno.serve(async(req:Request)=>{
  if(req.method==="OPTIONS")return new Response("ok",{headers:cors});
- if(req.method!=="GET")return json({success:false,error:"METHOD_NOT_ALLOWED"},405);
+ if(req.method!=="GET"&&req.method!=="POST")return json({success:false,error:"METHOD_NOT_ALLOWED"},405);
  try{
   const header=req.headers.get("Authorization")??"",token=header.startsWith("Bearer ")?header.slice(7):"";
   if(!token)return json({success:false,error:"SIGN_IN_REQUIRED"},401);
@@ -17,6 +17,25 @@ Deno.serve(async(req:Request)=>{
   const {data:profile,error:profileError}=await admin.from("profiles").select("role").eq("id",userData.user.id).maybeSingle();
   if(profileError)return json({success:false,error:"PROFILE_LOOKUP_FAILED"},500);
   if(profile?.role!=="admin")return json({success:false,error:"ADMIN_ACCESS_REQUIRED"},403);
+  if(req.method==="POST"){
+   const body=await req.json().catch(()=>null);
+   const ratingId=typeof body?.rating_id==="string"?body.rating_id:"";
+   const status=body?.status;
+   const response=typeof body?.admin_response==="string"?body.admin_response.trim():"";
+   const resolution=typeof body?.resolution_note==="string"?body.resolution_note.trim():"";
+   if(!/^[0-9a-f-]{36}$/i.test(ratingId)||!["open","in_progress","resolved","dismissed"].includes(status)||
+      response.length>1000||resolution.length>2000)
+    return json({success:false,error:"INVALID_REVIEW_DETAILS"},400);
+   const {data:rating,error:ratingError}=await admin.from("delivery_ratings").select("id").eq("id",ratingId).maybeSingle();
+   if(ratingError)return json({success:false,error:"RATING_LOOKUP_FAILED"},500);
+   if(!rating)return json({success:false,error:"RATING_NOT_FOUND"},404);
+   const {data:review,error:reviewError}=await admin.from("delivery_rating_reviews").upsert({
+    rating_id:ratingId,status,admin_response:response||null,resolution_note:resolution||null,
+    admin_id:userData.user.id,updated_at:new Date().toISOString()
+   },{onConflict:"rating_id"}).select("id,rating_id,status,admin_response,resolution_note,admin_id,created_at,updated_at").single();
+   if(reviewError)return json({success:false,error:"REVIEW_SAVE_FAILED"},500);
+   return json({success:true,review});
+  }
 
   const all=[];
   const pageSize=500;
@@ -51,8 +70,14 @@ Deno.serve(async(req:Request)=>{
    rider_rating:row.rider_rating,service_rating:row.service_rating,
    feedback:row.feedback??"",created_at:row.created_at
   });
-  const recent=all.slice(0,30).map(present);
-  const lowRated=all.filter(r=>Number(r.rider_rating)<=2||Number(r.service_rating)<=2).slice(0,30).map(present);
+  const ratingIds=all.map(r=>r.id);
+  const {data:reviewRows,error:reviewError}=ratingIds.length
+   ?await admin.from("delivery_rating_reviews").select("id,rating_id,status,admin_response,resolution_note,admin_id,created_at,updated_at").in("rating_id",ratingIds)
+   :{data:[],error:null};
+  if(reviewError)return json({success:false,error:"REVIEW_LOOKUP_FAILED"},500);
+  const reviews=new Map((reviewRows??[]).map(r=>[r.rating_id,r]));
+  const recent=all.slice(0,30).map(r=>({...present(r),review:reviews.get(r.id)??null}));
+  const lowRated=all.filter(r=>Number(r.rider_rating)<=2||Number(r.service_rating)<=2).slice(0,30).map(r=>({...present(r),review:reviews.get(r.id)??null}));
   return json({success:true,summary:{
    total_ratings:all.length,average_rider_rating:average(all,"rider_rating"),
    average_service_rating:average(all,"service_rating"),
