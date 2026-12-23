@@ -1329,27 +1329,6 @@ img,svg,video{max-width:100%}
     cart.clear();
     renderCart();
     document.getElementById("checkoutForm").hidden = true;
-    let deferredInstallPrompt=null;
-  const installButton=document.getElementById("installAppButton");
-  const installHelp=document.getElementById("installAppHelp");
-  window.addEventListener("beforeinstallprompt",event=>{
-    event.preventDefault();deferredInstallPrompt=event;installButton.hidden=false;
-    installHelp.textContent="Your browser can install KSHETRA27. Tap the button to continue.";
-  });
-  installButton.addEventListener("click",async()=>{
-    if(!deferredInstallPrompt)return;
-    deferredInstallPrompt.prompt();
-    const choice=await deferredInstallPrompt.userChoice;
-    installHelp.textContent=choice.outcome==="accepted"?"KSHETRA27 installation accepted.":"Installation was not completed.";
-    deferredInstallPrompt=null;installButton.hidden=true;
-  });
-  window.addEventListener("appinstalled",()=>{
-    installButton.hidden=true;installHelp.textContent="KSHETRA27 has been installed on this device.";
-  });
-  if("serviceWorker" in navigator){
-    window.addEventListener("load",()=>navigator.serviceWorker.register("./sw.js").catch(()=>{}));
-  }
-  loadProducts();
   });
 
   function syncParcelRoute(){const a=document.getElementById("parcelPickup"),b=document.getElementById("parcelDrop");if(a.value===b.value)b.value=a.value==="Allagadda"?"Ahobilam":"Allagadda";for(const o of b.options)o.disabled=o.value===a.value;}
@@ -1374,6 +1353,27 @@ img,svg,video{max-width:100%}
   async function parcelAdminCall(method,body){const {data:{session}}=await db.auth.getSession();return fetch(SUPABASE_URL+"/functions/v1/admin-parcel-requests",{method,headers:{"apikey":SUPABASE_PUBLISHABLE_KEY,"Authorization":"Bearer "+session.access_token,"Content-Type":"application/json"},...(body?{body:JSON.stringify(body)}:{})});}
   async function loadAdminParcels(){const el=document.getElementById("adminParcelList"),res=await parcelAdminCall("GET"),out=await res.json();if(!res.ok||!out.success){el.textContent="Could not load parcel requests.";return;}el.innerHTML="";if(!out.requests?.length){el.textContent="No open parcel requests.";return;}for(const p of out.requests){const box=document.createElement("div");box.className="notice";box.style.marginTop="10px";const d=document.createElement("p");d.textContent=p.id.slice(0,8).toUpperCase()+" • "+p.pickup_area+" → "+p.delivery_area+" • "+p.parcel_stage+" • "+p.parcel_description+" • Waiting "+p.waiting_minutes+" min • "+p.pickup_address+" → "+p.delivery_address+" • Recipient "+p.recipient_name+" "+p.recipient_phone;const fee=document.createElement("input");fee.type="number";fee.min="0";fee.step="1";fee.placeholder="Confirmed fee ₹";fee.value=p.quoted_fee_paise==null?"":String(p.quoted_fee_paise/100);const status=document.createElement("select");for(const s of ["quoted","accepted","assigned","picked_up","in_transit","delivered","cancelled"]){const o=document.createElement("option");o.value=s;o.textContent=s.replaceAll("_"," ");if(s===p.status)o.selected=true;status.append(o);}const save=document.createElement("button");save.textContent="Save parcel update";save.type="button";save.addEventListener("click",async()=>{save.disabled=true;const v=await parcelAdminCall("POST",{action:"update",id:p.id,status:status.value,fee_rupees:fee.value===""?null:Number(fee.value)});const result=await v.json();save.disabled=false;if(!v.ok||!result.success){alert(result.error||"Update failed");return;}await loadAdminParcels();});box.append(d,fee,status,save);el.append(box);}}
 
+
+  let deferredInstallPrompt=null;
+  const installButton=document.getElementById("installAppButton");
+  const installHelp=document.getElementById("installAppHelp");
+  window.addEventListener("beforeinstallprompt",event=>{
+    event.preventDefault();deferredInstallPrompt=event;installButton.hidden=false;
+    installHelp.textContent="Your browser can install KSHETRA27. Tap the button to continue.";
+  });
+  installButton.addEventListener("click",async()=>{
+    if(!deferredInstallPrompt)return;
+    deferredInstallPrompt.prompt();
+    const choice=await deferredInstallPrompt.userChoice;
+    installHelp.textContent=choice.outcome==="accepted"?"KSHETRA27 installation accepted.":"Installation was not completed.";
+    deferredInstallPrompt=null;installButton.hidden=true;
+  });
+  window.addEventListener("appinstalled",()=>{
+    installButton.hidden=true;installHelp.textContent="KSHETRA27 has been installed on this device.";
+  });
+  if("serviceWorker" in navigator){
+    window.addEventListener("load",()=>navigator.serviceWorker.register("./sw.js").catch(()=>{}));
+  }
 
   loadProducts();
 })();
