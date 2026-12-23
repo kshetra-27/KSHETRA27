@@ -44,7 +44,7 @@ Deno.serve(async(req:Request)=>{
   const today=new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Kolkata"}).format(new Date());
   const month=today.slice(0,7);
   const requestedMonth=new URL(req.url).searchParams.get("month");
-  if(requestedMonth!==null&&!/^(20\\d{2})-(0[1-9]|1[0-2])$/.test(requestedMonth))return json({success:false,error:"INVALID_MONTH"},400);
+  if(requestedMonth!==null&&!/^(20\d{2})-(0[1-9]|1[0-2])$/.test(requestedMonth))return json({success:false,error:"INVALID_MONTH"},400);
   const reportMonth=requestedMonth??month;
   const deliveredOrders=orders.filter((x:any)=>x.status==="delivered");
   const deliveredParcels=parcels.filter((x:any)=>x.status==="delivered");
