@@ -38,14 +38,20 @@ footer{text-align:center;color:var(--muted);font-size:.85rem;padding:24px}
 <div class="grid">
 <section class="card">
 <h2>Request a delivery</h2>
-<p class="muted">Request preview only. Online parcel booking is being prepared; this preview does not submit an order.</p>
-<form id="demoForm">
-<label for="from">Pickup area</label><select id="from"><option>Allagadda</option><option>Ahobilam</option></select>
-<label for="to">Delivery area</label><select id="to"><option>Ahobilam</option><option>Allagadda</option></select>
-<label for="kind">Parcel type</label><select id="kind"><option>Documents</option><option>Small parcel</option><option>Other</option></select>
-<label for="notes">Delivery notes (optional)</label><textarea id="notes" rows="2" placeholder="Brief description — do not enter private details"></textarea>
-<button type="submit">Preview request</button><p id="formMsg" class="muted" aria-live="polite"></p>
-</form>
+<p class="muted">Submit a parcel booking for an available inter-town route. The final fee is confirmed by KSHETRA27 before dispatch; no online payment is taken yet.</p>
+<form id="parcelBookingForm">
+<label>Pickup area</label><select id="parcelPickup"><option>Allagadda</option><option>Ahobilam</option></select>
+<label>Delivery area</label><select id="parcelDrop"><option>Ahobilam</option><option>Allagadda</option></select>
+<label>Parcel stage</label><select id="parcelStage"><option value="letter_cover">Letter cover / documents — starts at ₹40</option><option value="small_parcel">Small parcel</option><option value="large_parcel">Large parcel</option></select>
+<label>Item description</label><input id="parcelDescription" required minlength="2" maxlength="300">
+<label>Pickup address</label><textarea id="parcelPickupAddress" required minlength="5" maxlength="500"></textarea>
+<label>Delivery address</label><textarea id="parcelDeliveryAddress" required minlength="5" maxlength="500"></textarea>
+<label>Recipient name</label><input id="parcelRecipient" required minlength="2" maxlength="120">
+<label>Recipient phone</label><input id="parcelRecipientPhone" type="tel" required minlength="8" maxlength="20">
+<label>Your contact phone</label><input id="parcelSenderPhone" type="tel" required minlength="8" maxlength="20">
+<label>Expected pickup waiting time</label><select id="parcelWait"><option value="0">No waiting</option><option value="10">Up to 10 minutes</option><option value="20">Up to 20 minutes</option><option value="30">Up to 30 minutes</option><option value="60">Up to 60 minutes</option></select>
+<label>Additional instructions (optional)</label><textarea id="parcelNotes" maxlength="500"></textarea>
+<button type="submit" id="parcelBookButton">Submit parcel booking</button><p id="parcelBookingMsg" class="muted" aria-live="polite"></p></form>
 </section>
 <section class="card" id="account">
 <h2>Customer account</h2>
@@ -57,7 +63,7 @@ footer{text-align:center;color:var(--muted);font-size:.85rem;padding:24px}
 <p id="authMsg" class="muted" aria-live="polite"></p>
 </form>
 <div id="signedIn" hidden><p class="muted" id="userLabel"></p><button type="button" id="signOutButton">Sign out</button></div>
-<div id="myOrders" hidden style="margin-top:16px"><h3>My grocery orders</h3><div id="orderHistory" class="muted" aria-live="polite">Loading your orders…</div></div>
+<div id="myOrders" hidden style="margin-top:16px"><h3>My orders & parcel bookings</h3><div id="orderHistory" class="muted" aria-live="polite">Loading your orders…</div><div id="parcelHistory" class="muted"></div></div>
 </section>
 <section class="card" id="riderApplicationPanel">
 <h2>Apply as a delivery partner</h2>
@@ -160,6 +166,7 @@ footer{text-align:center;color:var(--muted);font-size:.85rem;padding:24px}
 <button type="submit" id="saveRateButton">Save route charge</button>
 </form>
 <div id="adminRateList" class="muted" aria-live="polite"></div>
+<hr><h2>Parcel booking requests</h2><div id="adminParcelList" class="muted">Loading parcel requests…</div>
 </section>
 
 <section class="card" style="margin-top:18px" id="groceries">
@@ -204,6 +211,7 @@ footer{text-align:center;color:var(--muted);font-size:.85rem;padding:24px}
     document.getElementById("adminRiderPanel").hidden = true;
     if (session) {
       await loadMyOrders();
+      await loadParcelHistory();
       const { data: profile } = await db.from("profiles").select("role").eq("id", session.user.id).maybeSingle();
       if (profile?.role === "admin") {
         adminPanel.hidden = false;
@@ -213,6 +221,7 @@ footer{text-align:center;color:var(--muted);font-size:.85rem;padding:24px}
         document.getElementById("adminApplicationsPanel").hidden = false;
         await loadAdminRates();
         await loadShopApplications();
+        await loadAdminParcels();
       }
       if (profile?.role === "shop_owner") {
         document.getElementById("shopApplicationPanel").hidden = true;
@@ -633,10 +642,23 @@ footer{text-align:center;color:var(--muted);font-size:.85rem;padding:24px}
     loadProducts();
   });
 
-  document.getElementById("demoForm").addEventListener("submit", function(event) {
-    event.preventDefault();
-    document.getElementById("formMsg").textContent = "Preview only — no delivery request was sent or stored.";
+  function syncParcelRoute(){const a=document.getElementById("parcelPickup"),b=document.getElementById("parcelDrop");if(a.value===b.value)b.value=a.value==="Allagadda"?"Ahobilam":"Allagadda";for(const o of b.options)o.disabled=o.value===a.value;}
+  document.getElementById("parcelPickup").addEventListener("change",syncParcelRoute);
+  document.getElementById("parcelDrop").addEventListener("change",syncParcelRoute);syncParcelRoute();
+  document.getElementById("parcelBookingForm").addEventListener("submit",async e=>{
+    e.preventDefault();const msg=document.getElementById("parcelBookingMsg"),btn=document.getElementById("parcelBookButton");
+    const {data:{session}}=await db.auth.getSession();if(!session){msg.textContent="Please sign in first.";document.getElementById("account").scrollIntoView({behavior:"smooth"});return;}
+    const pickup=document.getElementById("parcelPickup").value,drop=document.getElementById("parcelDrop").value;
+    if(pickup===drop){msg.textContent="Choose one of the available inter-town routes.";return;}
+    btn.disabled=true;msg.textContent="Submitting your parcel request…";
+    const {data,error}=await db.from("parcel_requests").insert({customer_id:session.user.id,pickup_area:pickup,delivery_area:drop,parcel_stage:document.getElementById("parcelStage").value,parcel_description:document.getElementById("parcelDescription").value.trim(),pickup_address:document.getElementById("parcelPickupAddress").value.trim(),delivery_address:document.getElementById("parcelDeliveryAddress").value.trim(),recipient_name:document.getElementById("parcelRecipient").value.trim(),recipient_phone:document.getElementById("parcelRecipientPhone").value.trim(),sender_phone:document.getElementById("parcelSenderPhone").value.trim(),waiting_minutes:Number(document.getElementById("parcelWait").value),customer_note:document.getElementById("parcelNotes").value.trim()||null}).select("id").single();
+    btn.disabled=false;if(error){msg.textContent="Could not submit the request. Please check the details.";return;}
+    msg.textContent="Booking submitted. Reference "+data.id.slice(0,8).toUpperCase()+". The final fee and schedule will be confirmed before dispatch.";e.target.reset();syncParcelRoute();await loadParcelHistory();
   });
+  async function loadParcelHistory(){const el=document.getElementById("parcelHistory");const {data,error}=await db.from("parcel_requests").select("id,pickup_area,delivery_area,parcel_stage,status,quoted_fee_paise,created_at").order("created_at",{ascending:false}).limit(20);if(error){el.textContent="Could not load parcel history.";return;}el.innerHTML="<h3>Parcel bookings</h3>";if(!data?.length){el.textContent="No parcel bookings yet.";return;}for(const x of data){const p=document.createElement("p");p.className="notice";p.textContent=x.id.slice(0,8).toUpperCase()+" • "+x.pickup_area+" → "+x.delivery_area+" • "+x.parcel_stage.replaceAll("_"," ")+" • "+x.status.replaceAll("_"," ")+" • "+(x.quoted_fee_paise==null?"Fee pending":money(x.quoted_fee_paise));el.append(p);}}
+  async function parcelAdminCall(method,body){const {data:{session}}=await db.auth.getSession();return fetch(SUPABASE_URL+"/functions/v1/admin-parcel-requests",{method,headers:{"apikey":SUPABASE_PUBLISHABLE_KEY,"Authorization":"Bearer "+session.access_token,"Content-Type":"application/json"},...(body?{body:JSON.stringify(body)}:{})});}
+  async function loadAdminParcels(){const el=document.getElementById("adminParcelList"),res=await parcelAdminCall("GET"),out=await res.json();if(!res.ok||!out.success){el.textContent="Could not load parcel requests.";return;}el.innerHTML="";if(!out.requests?.length){el.textContent="No open parcel requests.";return;}for(const p of out.requests){const box=document.createElement("div");box.className="notice";box.style.marginTop="10px";const d=document.createElement("p");d.textContent=p.id.slice(0,8).toUpperCase()+" • "+p.pickup_area+" → "+p.delivery_area+" • "+p.parcel_stage+" • "+p.parcel_description+" • Waiting "+p.waiting_minutes+" min • "+p.pickup_address+" → "+p.delivery_address+" • Recipient "+p.recipient_name+" "+p.recipient_phone;const fee=document.createElement("input");fee.type="number";fee.min="0";fee.step="1";fee.placeholder="Confirmed fee ₹";fee.value=p.quoted_fee_paise==null?"":String(p.quoted_fee_paise/100);const status=document.createElement("select");for(const s of ["quoted","accepted","assigned","picked_up","in_transit","delivered","cancelled"]){const o=document.createElement("option");o.value=s;o.textContent=s.replaceAll("_"," ");if(s===p.status)o.selected=true;status.append(o);}const save=document.createElement("button");save.textContent="Save parcel update";save.type="button";save.addEventListener("click",async()=>{save.disabled=true;const v=await parcelAdminCall("POST",{action:"update",id:p.id,status:status.value,fee_rupees:fee.value===""?null:Number(fee.value)});const result=await v.json();save.disabled=false;if(!v.ok||!result.success){alert(result.error||"Update failed");return;}await loadAdminParcels();});box.append(d,fee,status,save);el.append(box);}}
+
 
   loadProducts();
 })();
