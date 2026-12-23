@@ -102,6 +102,33 @@ alter table public.trip_assignments enable row level security;
 create policy "profile_select_self" on public.profiles for select using (auth.uid() = id);
 create policy "profile_update_self" on public.profiles for update using (auth.uid() = id) with check (auth.uid() = id);
 
+-- Prevent users from changing their own role through the public API.
+create or replace function public.prevent_self_role_change()
+returns trigger language plpgsql security definer set search_path = public as $
+begin
+  if auth.uid() is not null and auth.uid() = old.id and new.role <> old.role then
+    raise exception 'Account role changes require administrator approval';
+  end if;
+  return new;
+end;
+$;
+create trigger profiles_role_guard before update on public.profiles
+for each row execute function public.prevent_self_role_change();
+
+-- Create a customer profile automatically at sign-up. Role is never read from user metadata.
+create or replace function public.handle_new_user()
+returns trigger language plpgsql security definer set search_path = public as $
+begin
+  insert into public.profiles (id, full_name, phone, role)
+  values (new.id, coalesce(new.raw_user_meta_data->>'full_name','New customer'),
+          new.phone, 'customer')
+  on conflict (id) do nothing;
+  return new;
+end;
+$;
+create trigger on_auth_user_created after insert on auth.users
+for each row execute function public.handle_new_user();
+
 -- Public catalogue shows only active shops and available products.
 create policy "active_shops_public_read" on public.shops for select using (is_active = true);
 create policy "available_products_public_read" on public.products for select using (
