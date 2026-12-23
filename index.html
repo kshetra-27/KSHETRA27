@@ -59,6 +59,40 @@ footer{text-align:center;color:var(--muted);font-size:.85rem;padding:24px}
 <div id="signedIn" hidden><p class="muted" id="userLabel"></p><button type="button" id="signOutButton">Sign out</button></div>
 <div id="myOrders" hidden style="margin-top:16px"><h3>My grocery orders</h3><div id="orderHistory" class="muted" aria-live="polite">Loading your orders…</div></div>
 </section>
+<section class="card" id="shopApplicationPanel">
+<h2>Register as a shop partner</h2>
+<p class="muted">Allagadda and Ahobilam shopkeepers can apply. Your shop becomes visible only after KSHETRA27 admin approval. Sign in first.</p>
+<form id="shopApplicationForm">
+<label for="applicationShopName">Shop name</label><input id="applicationShopName" required maxlength="120" placeholder="Your grocery shop name">
+<label for="applicationArea">Shop area</label><select id="applicationArea" required><option>Allagadda</option><option>Ahobilam</option></select>
+<label for="applicationAddress">Shop address</label><textarea id="applicationAddress" required minlength="5" maxlength="500" rows="2" placeholder="Full shop address"></textarea>
+<label for="applicationPhone">Shop contact phone</label><input id="applicationPhone" required minlength="8" maxlength="20" type="tel" placeholder="Shop phone number">
+<button type="submit" id="applyShopButton">Submit shop application</button>
+</form>
+<p id="shopApplicationMsg" class="muted" aria-live="polite"></p>
+</section>
+<section class="card" id="shopOwnerPanel" hidden>
+<h2>Shop owner dashboard</h2>
+<p class="muted">Manage your approved shop and publish real products with current prices and stock.</p>
+<div id="ownedShopList" class="muted">Loading your shop…</div>
+<form id="productForm" hidden>
+<input id="productShopId" type="hidden">
+<label for="productName">Product name</label><input id="productName" required maxlength="120" placeholder="e.g. Toor dal">
+<label for="productCategory">Category</label><input id="productCategory" required maxlength="80" placeholder="e.g. Pulses">
+<label for="productUnit">Unit</label><input id="productUnit" required maxlength="30" placeholder="e.g. 1 kg">
+<label for="productPrice">Selling price (₹)</label><input id="productPrice" type="number" required min="0.01" step="0.01">
+<label for="productStock">Available stock quantity</label><input id="productStock" type="number" required min="0" step="1" value="1">
+<button type="submit" id="addProductButton">Publish product</button>
+</form>
+<p id="productOwnerMsg" class="muted" aria-live="polite"></p>
+<div id="ownerProducts"></div>
+</section>
+<section class="card" id="adminApplicationsPanel" hidden style="margin-top:16px">
+<h2>Shop-owner applications</h2>
+<p class="muted">Review shop details before granting shop-owner access and publishing the shop.</p>
+<div id="shopApplicationsList" class="muted">Loading applications…</div>
+</section>
+</section>
 <section class="card">
 <h2>Customer delivery charges</h2>
 <p class="muted"><strong>Allagadda → Ahobilam:</strong> Grocery delivery ₹100. Parcel charges have three stages; letter cover starts at ₹40.</p>
@@ -140,7 +174,17 @@ footer{text-align:center;color:var(--muted);font-size:.85rem;padding:24px}
       const { data: profile } = await db.from("profiles").select("role").eq("id", session.user.id).maybeSingle();
       if (profile?.role === "admin") {
         adminPanel.hidden = false;
+        document.getElementById("adminApplicationsPanel").hidden = false;
         await loadAdminRates();
+        await loadShopApplications();
+      }
+      if (profile?.role === "shop_owner") {
+        document.getElementById("shopApplicationPanel").hidden = true;
+        document.getElementById("shopOwnerPanel").hidden = false;
+        await loadOwnedShops();
+      }
+      if (profile?.role === "customer") {
+        await loadShopApplicationStatus();
       }
     }
   }
@@ -204,6 +248,112 @@ footer{text-align:center;color:var(--muted);font-size:.85rem;padding:24px}
 
   db.auth.onAuthStateChange(() => { refreshAccount(); });
   refreshAccount();
+
+  async function loadShopApplicationStatus() {
+    const msg = document.getElementById("shopApplicationMsg");
+    const { data: sessionData } = await db.auth.getSession();
+    if (!sessionData.session) return;
+    const { data, error } = await db.from("shop_owner_applications")
+      .select("status,admin_note,shop_name").eq("user_id",sessionData.session.user.id)
+      .order("created_at",{ascending:false}).limit(1).maybeSingle();
+    if (error) { msg.textContent = "You can submit a shop application after signing in."; return; }
+    if (data?.status === "pending") msg.textContent = "Your application for " + data.shop_name + " is awaiting admin review.";
+    else if (data?.status === "rejected") msg.textContent = "Your previous application was not approved. " + (data.admin_note || "You may contact KSHETRA27 support.");
+  }
+
+  document.getElementById("shopApplicationForm").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const msg = document.getElementById("shopApplicationMsg");
+    const button = document.getElementById("applyShopButton");
+    const { data: sessionData } = await db.auth.getSession();
+    if (!sessionData.session) { msg.textContent = "Please sign in first."; return; }
+    button.disabled = true; msg.textContent = "Submitting your shop application…";
+    const { error } = await db.from("shop_owner_applications").insert({
+      user_id: sessionData.session.user.id,
+      shop_name: document.getElementById("applicationShopName").value.trim(),
+      area: document.getElementById("applicationArea").value,
+      address: document.getElementById("applicationAddress").value.trim(),
+      phone: document.getElementById("applicationPhone").value.trim()
+    });
+    button.disabled = false;
+    msg.textContent = error ? (error.code === "23505" ? "You already have a pending application." : "Application could not be submitted. Please check your details and try again.") : "Application submitted. KSHETRA27 admin approval is required before your shop can publish products.";
+  });
+
+  async function loadShopApplications() {
+    const target = document.getElementById("shopApplicationsList");
+    const { data: { session } } = await db.auth.getSession();
+    if (!session) return;
+    const response = await fetch(SUPABASE_URL + "/functions/v1/admin-shop-applications", {
+      headers: {"apikey":SUPABASE_PUBLISHABLE_KEY,"Authorization":"Bearer "+session.access_token}
+    });
+    const result = await response.json();
+    if (!response.ok || !result.success) { target.textContent = "Could not load pending shop applications."; return; }
+    target.innerHTML = "";
+    if (!result.applications?.length) { target.textContent = "No pending shop-owner applications."; return; }
+    for (const app of result.applications) {
+      const row = document.createElement("div"); row.className="notice"; row.style.marginTop="10px";
+      const details = document.createElement("p");
+      details.textContent = app.shop_name+" • "+app.area+" • "+app.address+" • "+app.phone+" • Applicant: "+(app.applicant_name||app.user_id);
+      const approve = document.createElement("button"); approve.type="button"; approve.textContent="Approve shop";
+      const reject = document.createElement("button"); reject.type="button"; reject.textContent="Reject"; reject.style.marginLeft="8px"; reject.style.background="#8b3030";
+      const review = async (yes) => {
+        approve.disabled=true; reject.disabled=true;
+        const {data:{session:current}}=await db.auth.getSession();
+        const res=await fetch(SUPABASE_URL+"/functions/v1/admin-shop-applications",{method:"POST",headers:{"apikey":SUPABASE_PUBLISHABLE_KEY,"Authorization":"Bearer "+current.access_token,"Content-Type":"application/json"},body:JSON.stringify({application_id:app.id,approve:yes})});
+        const out=await res.json();
+        if(!res.ok||!out.success){approve.disabled=false;reject.disabled=false;alert(out.error||"Review failed.");return;}
+        await loadShopApplications();
+      };
+      approve.addEventListener("click",()=>review(true)); reject.addEventListener("click",()=>review(false));
+      row.append(details,approve,reject); target.append(row);
+    }
+  }
+
+  async function loadOwnedShops() {
+    const target=document.getElementById("ownedShopList");
+    const {data:{session}}=await db.auth.getSession(); if(!session)return;
+    const {data:shops,error}=await db.from("shops").select("id,name,area,address,is_active").eq("owner_id",session.user.id);
+    if(error||!shops?.length){target.textContent="No approved shop is linked to this account yet.";return;}
+    target.innerHTML="";
+    const select=document.getElementById("productShopId");
+    select.innerHTML="";
+    for(const shop of shops){
+      const option=document.createElement("option");option.value=shop.id;option.textContent=shop.name+" — "+shop.area;select.append(option);
+      const p=document.createElement("p");p.className="notice";p.textContent=shop.name+" • "+shop.area+" • "+(shop.is_active?"Active":"Inactive");target.append(p);
+    }
+    document.getElementById("productForm").hidden=false;
+    await loadOwnerProducts();
+  }
+
+  async function loadOwnerProducts() {
+    const shopId=document.getElementById("productShopId").value; if(!shopId)return;
+    const target=document.getElementById("ownerProducts");
+    const {data,error}=await db.from("products").select("id,name,category,unit,price_paise,stock_quantity,is_available").eq("shop_id",shopId).order("name");
+    if(error){target.textContent="Could not load your products.";return;}
+    target.innerHTML="";
+    if(!data?.length){target.textContent="No products published yet.";return;}
+    for(const product of data){
+      const p=document.createElement("p");p.className="notice";
+      p.textContent=product.name+" • "+product.category+" • "+product.unit+" • "+money(product.price_paise)+" • Stock: "+product.stock_quantity+" • "+(product.is_available?"Available":"Hidden");
+      target.append(p);
+    }
+  }
+
+  document.getElementById("productForm").addEventListener("submit",async(event)=>{
+    event.preventDefault();const button=document.getElementById("addProductButton");const msg=document.getElementById("productOwnerMsg");
+    button.disabled=true;msg.textContent="Publishing product…";
+    const price=Math.round(Number(document.getElementById("productPrice").value)*100);
+    const {error}=await db.from("products").insert({
+      shop_id:document.getElementById("productShopId").value,
+      name:document.getElementById("productName").value.trim(),
+      category:document.getElementById("productCategory").value.trim(),
+      unit:document.getElementById("productUnit").value.trim(),
+      price_paise:price,stock_quantity:Number(document.getElementById("productStock").value),is_available:true
+    });
+    button.disabled=false;
+    msg.textContent=error?"Product could not be published. Check the price and stock values.":"Product published to your shop catalogue.";
+    if(!error){document.getElementById("productForm").reset();await loadOwnerProducts();await loadProducts();}
+  });
 
   async function loadAdminRates() {
     const status = document.getElementById("adminRateStatus");
