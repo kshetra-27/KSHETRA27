@@ -94,6 +94,8 @@ footer{text-align:center;color:var(--muted);font-size:.85rem;padding:24px}
 <hr><h3>My earnings & settlements</h3>
 <div id="riderPayoutSummary" class="notice" aria-live="polite">Loading payout history…</div>
 <div id="riderPayoutHistory" aria-live="polite"></div>
+<div class="form-row" style="margin-top:12px"><label for="riderStatementMonth">Statement month</label><input id="riderStatementMonth" type="month"><button type="button" id="downloadRiderStatement">Download my monthly statement (CSV)</button></div>
+<p id="riderStatementMsg" class="muted" aria-live="polite"></p>
 </section>
 <section class="card" id="adminRiderPanel" hidden style="margin-top:16px">
 <h2>Rider applications & trip scheduling</h2>
@@ -193,6 +195,8 @@ footer{text-align:center;color:var(--muted);font-size:.85rem;padding:24px}
 <p class="muted">A pending payout is created once a trip is completed. Mark a payout paid only after the real-world payment has been made. This records the settlement; it does not transfer money.</p>
 <div id="adminPayoutSummary" class="notice" aria-live="polite">Loading rider payouts…</div>
 <button type="button" id="refreshAdminPayouts">Refresh rider payouts</button>
+<div class="form-row" style="margin-top:12px"><label for="adminStatementMonth">Statement month</label><input id="adminStatementMonth" type="month"><button type="button" id="downloadAdminStatement">Download all riders’ monthly statement (CSV)</button></div>
+<p id="adminStatementMsg" class="muted" aria-live="polite"></p>
 <div id="adminPayoutList" aria-live="polite"></div>
 <p class="muted">Estimated operating surplus = delivery revenue − completed-trip rider payouts − expenses recorded here. It is not net profit: taxes, refunds, shop settlements and other overheads are excluded. Enter actual fuel costs; the dashboard does not invent petrol usage or prices.</p>
 <hr>
@@ -423,6 +427,35 @@ footer{text-align:center;color:var(--muted);font-size:.85rem;padding:24px}
       }
     }catch(e){summary.textContent=e.message||"Could not load rider payout records.";}
   }
+
+  function statementMonthDefault(){const d=new Date();return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0");}
+  function csvCell(value){const x=String(value??"");return '"'+x.replace(/"/g,'""')+'"';}
+  function downloadPayoutCsv(rows,month,filename){
+    const headers=["Rider","Rider phone","Trip ID","Trip route","Trip date","Amount INR","Payout status","Settlement date","Payment reference","Admin note"];
+    const lines=[headers,...rows.map(p=>[p.rider?.full_name||"Rider",p.rider?.phone||"",p.trip_id,p.trip?.origin_area+" to "+p.trip?.destination_area+" and return",p.trip?.scheduled_at?new Date(p.trip.scheduled_at).toISOString():"",((Number(p.amount_paise)||0)/100).toFixed(2),p.status,p.paid_at?new Date(p.paid_at).toISOString():"",p.payment_reference||"",p.admin_note||""])];
+    const csv="\uFEFF"+lines.map(row=>row.map(csvCell).join(",")).join("\r\n");
+    const blob=new Blob([csv],{type:"text/csv;charset=utf-8"}),url=URL.createObjectURL(blob),a=document.createElement("a");
+    a.href=url;a.download=filename;a.style.display="none";document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+  }
+  function rowsForTripMonth(rows,month){return rows.filter(p=>p.trip?.scheduled_at&&p.trip.scheduled_at.slice(0,7)===month);}
+  document.getElementById("riderStatementMonth").value=statementMonthDefault();
+  document.getElementById("adminStatementMonth").value=statementMonthDefault();
+  document.getElementById("downloadRiderStatement").addEventListener("click",async()=>{
+    const msg=document.getElementById("riderStatementMsg"),month=document.getElementById("riderStatementMonth").value;
+    if(!/^\\d{4}-(0[1-9]|1[0-2])$/.test(month)){msg.textContent="Choose a valid statement month.";return;}
+    msg.textContent="Preparing your statement…";
+    try{const d=await payoutApi(),rows=rowsForTripMonth(d.payouts||[],month);if(!rows.length){msg.textContent="No trip payouts found for "+month+".";return;}
+      downloadPayoutCsv(rows,month,"KSHETRA27-rider-statement-"+month+".csv");msg.textContent=rows.length+" trip payout record(s) exported for "+month+".";
+    }catch(e){msg.textContent=e.message||"Could not create your statement.";}
+  });
+  document.getElementById("downloadAdminStatement").addEventListener("click",async()=>{
+    const msg=document.getElementById("adminStatementMsg"),month=document.getElementById("adminStatementMonth").value;
+    if(!/^\\d{4}-(0[1-9]|1[0-2])$/.test(month)){msg.textContent="Choose a valid statement month.";return;}
+    msg.textContent="Preparing all-rider statement…";
+    try{const d=await payoutApi(),rows=rowsForTripMonth(d.payouts||[],month);if(!rows.length){msg.textContent="No trip payouts found for "+month+".";return;}
+      downloadPayoutCsv(rows,month,"KSHETRA27-all-riders-statement-"+month+".csv");msg.textContent=rows.length+" trip payout record(s) exported for "+month+".";
+    }catch(e){msg.textContent=e.message||"Could not create the statement.";}
+  });
   document.getElementById("refreshAdminPayouts").addEventListener("click",loadAdminPayouts);
   const inr=paise=>new Intl.NumberFormat("en-IN",{style:"currency",currency:"INR",maximumFractionDigits:2}).format((Number(paise)||0)/100);
   function financeMetric(label,value){const el=document.createElement("article");el.className="notice";el.style.margin="6px 0";const t=document.createElement("small");t.className="muted";t.textContent=label;const v=document.createElement("strong");v.style.display="block";v.style.fontSize="1.2rem";v.textContent=value;el.append(t,v);return el;}
