@@ -233,6 +233,10 @@ footer{text-align:center;color:var(--muted);font-size:.85rem;padding:24px}
     event.preventDefault();
     const button = document.getElementById("saveRateButton");
     const status = document.getElementById("adminRateStatus");
+    if (document.getElementById("ratePickup").value === document.getElementById("rateDelivery").value) {
+      status.textContent = "Same-area delivery is not offered. Please choose an inter-town route.";
+      return;
+    }
     button.disabled = true;
     status.textContent = "Saving route charge securely…";
     const { data, error } = await db.functions.invoke("admin-delivery-rates", {
