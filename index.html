@@ -172,6 +172,23 @@ footer{text-align:center;color:var(--muted);font-size:.85rem;padding:24px}
 <div style="display:flex;gap:8px;flex-wrap:wrap;margin:10px 0"><input id="accountSearch" type="search" placeholder="Search name, email or phone" aria-label="Search accounts"><button type="button" id="refreshAccounts">Refresh accounts</button></div>
 <div id="accountAdminList" aria-live="polite"></div>
 <hr>
+<h2>Sales & financial dashboard</h2>
+<p class="muted">Delivered delivery charges and parcel fees, completed rider payouts, and operating expenses entered below. Grocery product value is shown separately because it is not KSHETRA27 delivery revenue.</p>
+<div id="financeStatus" class="notice" aria-live="polite">Loading financial summary…</div>
+<h3>All-time summary</h3><div class="grid" id="financeAllTime"></div>
+<h3>Current month</h3><div class="grid" id="financeMonth"></div>
+<h3>Record an operating expense</h3>
+<form id="expenseForm">
+<label for="expenseDate">Expense date</label><input id="expenseDate" type="date" required>
+<label for="expenseCategory">Category</label><select id="expenseCategory" required><option value="fuel">Petrol / fuel</option><option value="maintenance">Bike maintenance</option><option value="other">Other operating expense</option></select>
+<label for="expenseAmount">Amount (₹)</label><input id="expenseAmount" type="number" min="0.01" step="0.01" required placeholder="e.g. 250">
+<label for="expenseNote">Description / receipt reference</label><input id="expenseNote" type="text" maxlength="300" required placeholder="e.g. Petrol for completed round trip">
+<button type="submit" id="saveExpenseButton">Save expense</button>
+</form>
+<h3>Recent recorded expenses</h3><div id="financeExpenses" class="muted">No expenses loaded.</div>
+<p class="muted">Estimated operating surplus = delivery revenue − completed-trip rider payouts − expenses recorded here. It is not net profit: taxes, refunds, shop settlements and other overheads are excluded. Enter actual fuel costs; the dashboard does not invent petrol usage or prices.</p>
+<hr>
+<hr>
 <p class="muted">Live overview of scheduled trips, rider activity, grocery orders and parcel requests. Refresh to fetch the latest data.</p>
 <div id="opsStatus" class="notice" aria-live="polite">Loading operations dashboard…</div>
 <button type="button" id="refreshOpsButton">Refresh operations</button>
@@ -347,6 +364,46 @@ footer{text-align:center;color:var(--muted);font-size:.85rem;padding:24px}
   document.getElementById("refreshAccounts").addEventListener("click",loadAdminAccounts);
   document.getElementById("accountSearch").addEventListener("input",renderAccountAdmin);
 
+  async function financeApi(body=null){
+    const {data:{session}}=await db.auth.getSession();if(!session)throw new Error("Please sign in again.");
+    const response=await fetch(SUPABASE_URL+"/functions/v1/admin-financial-dashboard",{method:body?"POST":"GET",headers:{apikey:SUPABASE_PUBLISHABLE_KEY,Authorization:"Bearer "+session.access_token,...(body?{"Content-Type":"application/json"}:{})},...(body?{body:JSON.stringify(body)}:{})});
+    const result=await response.json().catch(()=>({}));if(!response.ok||!result.success)throw new Error(result.detail||result.error||"Financial dashboard request failed.");return result;
+  }
+  const inr=paise=>new Intl.NumberFormat("en-IN",{style:"currency",currency:"INR",maximumFractionDigits:2}).format((Number(paise)||0)/100);
+  function financeMetric(label,value){const el=document.createElement("article");el.className="notice";el.style.margin="6px 0";const t=document.createElement("small");t.className="muted";t.textContent=label;const v=document.createElement("strong");v.style.display="block";v.style.fontSize="1.2rem";v.textContent=value;el.append(t,v);return el;}
+  function paintFinanceMetrics(id,items){const root=document.getElementById(id);root.innerHTML="";for(const [label,value] of items)root.append(financeMetric(label,value));}
+  async function loadAdminFinancials(){
+    const status=document.getElementById("financeStatus");if(!status)return;status.textContent="Loading financial records…";
+    try{
+      const d=await financeApi(),a=d.all_time,m=d.current_month;
+      paintFinanceMetrics("financeAllTime",[
+        ["Delivered grocery orders",a.delivered_grocery_orders],["Delivered parcels",a.delivered_parcels],["Completed rider trips",a.completed_trips],
+        ["Delivery revenue (not grocery goods)",inr(a.delivery_revenue_paise)],["Paid grocery delivery charges recorded",inr(a.paid_delivery_revenue_paise)],
+        ["Grocery product value (separate)",inr(a.grocery_product_value_paise)],["Rider payouts",inr(a.rider_payout_paise)],
+        ["Fuel expenses entered",inr(a.fuel_paise)],["Maintenance expenses",inr(a.maintenance_paise)],["Other expenses",inr(a.other_expenses_paise)],
+        ["Estimated operating surplus",inr(a.estimated_operating_surplus_paise)]
+      ]);
+      paintFinanceMetrics("financeMonth",[
+        ["Month",d.month],["Delivered grocery orders",m.delivered_grocery_orders],["Delivered parcels",m.delivered_parcels],
+        ["Completed trips",m.completed_trips],["Delivery revenue",inr(m.delivery_revenue_paise)],["Rider payouts",inr(m.rider_payout_paise)],
+        ["Recorded expenses",inr(m.expenses_paise)],["Estimated operating surplus",inr(m.estimated_operating_surplus_paise)]
+      ]);
+      const list=document.getElementById("financeExpenses");list.innerHTML="";
+      if(!d.recent_expenses.length)list.textContent="No operating expenses recorded yet.";
+      for(const x of d.recent_expenses){const p=document.createElement("p");p.textContent=x.expense_date+" • "+x.category+" • "+inr(x.amount_paise)+" • "+x.note;list.append(p);}
+      status.textContent="Updated "+d.as_of+" (India time). Figures are based on saved booking and trip records.";
+    }catch(e){status.textContent=e.message||"Could not load financial data.";}
+  }
+  const expenseDateInput=document.getElementById("expenseDate");
+  expenseDateInput.value=new Date(Date.now()-new Date().getTimezoneOffset()*60000).toISOString().slice(0,10);
+  document.getElementById("expenseForm").addEventListener("submit",async e=>{
+    e.preventDefault();const btn=document.getElementById("saveExpenseButton");btn.disabled=true;
+    try{await financeApi({expense_date:expenseDateInput.value,category:document.getElementById("expenseCategory").value,amount_rupees:Number(document.getElementById("expenseAmount").value),note:document.getElementById("expenseNote").value});
+      document.getElementById("expenseAmount").value="";document.getElementById("expenseNote").value="";await loadAdminFinancials();
+    }catch(err){document.getElementById("financeStatus").textContent=err.message||"Could not save expense.";}
+    finally{btn.disabled=false;}
+  });
+
   async function refreshAccount() {
     const { data: { session } } = await db.auth.getSession();
     document.getElementById("authForm").hidden = !!session;
@@ -379,6 +436,7 @@ footer{text-align:center;color:var(--muted);font-size:.85rem;padding:24px}
         await loadAdminParcels();
         await loadAdminSupport();
         await loadAdminAccounts();
+        await loadAdminFinancials();
         await loadAdminRatings();
       }
       if (profile?.role === "shop_owner") {
