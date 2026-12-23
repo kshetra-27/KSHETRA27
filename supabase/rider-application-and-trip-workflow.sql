@@ -50,3 +50,11 @@ begin
 end; $$;
 revoke all on function public.rider_update_trip_status(uuid,public.trip_status) from public,anon;
 grant execute on function public.rider_update_trip_status(uuid,public.trip_status) to authenticated;
+
+
+create or replace function public.admin_list_approved_riders()
+returns table(id uuid,full_name text,phone text)
+language sql security definer set search_path=''
+as $$ select id,full_name,phone from public.profiles where role='rider'::public.account_role order by full_name; $$;
+revoke all on function public.admin_list_approved_riders() from public,anon,authenticated;
+grant execute on function public.admin_list_approved_riders() to service_role;
