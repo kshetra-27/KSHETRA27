@@ -84,9 +84,15 @@ footer{text-align:center;color:var(--muted);font-size:.85rem;padding:24px}
 <p class="muted">Products and prices will load from participating Allagadda and Ahobilam shops. Only shop-listed stock is shown here.</p>
 <div id="productStatus" class="notice" aria-live="polite">Connecting to the live shop catalogue…</div>
 <div class="grid" id="productGrid"></div>
-<div class="notice" style="margin-top:16px"><strong>Cart preview</strong><p id="cartItems" class="muted">Your cart is empty.</p><strong id="cartTotal">Total: ₹0</strong><br><button type="button" id="checkoutButton">Continue</button><p id="cartMsg" class="muted" aria-live="polite">Checkout is not enabled yet. Your cart is only a local preview.</p></div>
+<div class="notice" style="margin-top:16px"><strong>Cart</strong><p id="cartItems" class="muted">Your cart is empty.</p><p id="cartShop" class="muted"></p><strong id="cartTotal">Items total: ₹0</strong><br><button type="button" id="checkoutButton">Continue to checkout</button><form id="checkoutForm" hidden>
+<label for="deliveryArea">Delivery area</label><select id="deliveryArea" required><option value="Ahobilam">Ahobilam</option><option value="Allagadda">Allagadda</option></select>
+<label for="deliveryAddress">Full delivery address</label><textarea id="deliveryAddress" rows="2" required minlength="5" maxlength="500" placeholder="Door number, street and area"></textarea>
+<label for="customerPhone">Contact phone</label><input id="customerPhone" type="tel" required minlength="8" maxlength="20" placeholder="Phone number">
+<label for="orderNotes">Order notes (optional)</label><textarea id="orderNotes" rows="2" maxlength="500" placeholder="Instructions for the shop"></textarea>
+<button type="submit" id="placeOrderButton">Place grocery order</button>
+</form><p id="cartMsg" class="muted" aria-live="polite">Your cart is a preview until you sign in and confirm an available delivery rate.</p></div>
 </section>
-<p class="notice" style="margin-top:18px"><strong>Prototype notice:</strong> This is not yet a live booking service. No customer data is collected. Live bookings, rider login, dispatch, database, tracking, notifications, delivery confirmation, payments, privacy/security controls and confirmed pricing still need to be implemented before public launch.</p>
+<p class="notice" style="margin-top:18px"><strong>Launch status:</strong> Customer email sign-in, live shop catalogue and secure grocery-order backend are connected. Checkout will accept orders only after delivery charges are configured. Rider tools, shop-owner tools, parcel booking, notifications, tracking, payment collection and final public-launch checks are still pending.</p>
 </main>
 <footer>© KSHETRA27 • Local delivery concept</footer>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.121.0"></script>
@@ -138,7 +144,7 @@ footer{text-align:center;color:var(--muted);font-size:.85rem;padding:24px}
     const status = document.getElementById("productStatus");
     const grid = document.getElementById("productGrid");
     const { data, error } = await db.from("products")
-      .select("id,name,category,unit,price_paise,stock_quantity,shops!inner(name,area)")
+      .select("id,shop_id,name,category,unit,price_paise,stock_quantity,shops!inner(name,area)")
       .eq("is_available", true)
       .gt("stock_quantity", 0)
       .eq("shops.is_active", true)
@@ -173,6 +179,11 @@ footer{text-align:center;color:var(--muted);font-size:.85rem;padding:24px}
   }
 
   function addToCart(product) {
+    const first = cart.values().next().value;
+    if (first && first.product.shop_id !== product.shop_id) {
+      document.getElementById("cartMsg").textContent = "Please checkout one shop at a time. Clear the current cart before choosing products from another shop.";
+      return;
+    }
     const current = cart.get(product.id) || { product, qty: 0 };
     current.qty += 1;
     cart.set(product.id, current);
@@ -185,14 +196,62 @@ footer{text-align:center;color:var(--muted);font-size:.85rem;padding:24px}
       ? entries.map(x => x.product.name + " × " + x.qty).join(" | ")
       : "Your cart is empty.";
     const total = entries.reduce((sum, x) => sum + Number(x.product.price_paise) * x.qty, 0);
-    document.getElementById("cartTotal").textContent = "Total: " + money(total);
+    document.getElementById("cartTotal").textContent = "Items total: " + money(total) + " (delivery charge calculated at checkout)";
+    const first = entries[0];
+    document.getElementById("cartShop").textContent = first ? "Shop: " + first.product.shops.name + " — " + first.product.shops.area : "";
   }
 
-  document.getElementById("checkoutButton").addEventListener("click", () => {
+  document.getElementById("checkoutButton").addEventListener("click", async () => {
     const msg = document.getElementById("cartMsg");
-    msg.textContent = cart.size
-      ? "Your cart preview is ready, but checkout is not enabled. No order has been placed or sent to a shop."
-      : "Add products from a participating shop first.";
+    if (!cart.size) {
+      msg.textContent = "Add products from a participating shop first.";
+      return;
+    }
+    const { data: { session } } = await db.auth.getSession();
+    if (!session) {
+      msg.textContent = "Please sign in with your email above before checkout.";
+      document.getElementById("account").scrollIntoView({ behavior: "smooth", block: "center" });
+      return;
+    }
+    document.getElementById("checkoutForm").hidden = false;
+    msg.textContent = "Enter your delivery details. The final delivery fee is checked securely by the server.";
+  });
+
+  document.getElementById("checkoutForm").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const msg = document.getElementById("cartMsg");
+    const button = document.getElementById("placeOrderButton");
+    const entries = Array.from(cart.values());
+    if (!entries.length) {
+      msg.textContent = "Your cart is empty.";
+      return;
+    }
+    button.disabled = true;
+    msg.textContent = "Checking stock and delivery pricing securely…";
+    const { data, error } = await db.functions.invoke("create-grocery-order", {
+      body: {
+        shop_id: entries[0].product.shop_id,
+        items: entries.map(x => ({ product_id: x.product.id, quantity: x.qty })),
+        delivery_area: document.getElementById("deliveryArea").value,
+        delivery_address: document.getElementById("deliveryAddress").value.trim(),
+        customer_phone: document.getElementById("customerPhone").value.trim(),
+        notes: document.getElementById("orderNotes").value.trim() || null
+      }
+    });
+    button.disabled = false;
+    if (error || !data?.success) {
+      const reason = data?.message || data?.error || error?.message || "Please try again.";
+      msg.textContent = reason === "DELIVERY_RATE_NOT_CONFIGURED"
+        ? "Delivery charges for this route have not been finalised yet. No order was placed."
+        : reason;
+      return;
+    }
+    const order = data.order;
+    msg.textContent = "Order placed: " + order.order_id + ". Items: " + money(order.subtotal_paise) + ", delivery: " + money(order.delivery_fee_paise) + ", total: " + money(order.total_paise) + ".";
+    cart.clear();
+    renderCart();
+    document.getElementById("checkoutForm").hidden = true;
+    loadProducts();
   });
 
   document.getElementById("demoForm").addEventListener("submit", function(event) {
