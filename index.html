@@ -182,6 +182,14 @@ footer{text-align:center;color:var(--muted);font-size:.85rem;padding:24px}
 </form>
 <div id="adminRateList" class="muted" aria-live="polite"></div>
 <hr><h2>Parcel booking requests</h2><div id="adminParcelList" class="muted">Loading parcel requests…</div>
+<hr><h2>Customer ratings & feedback</h2>
+<p class="muted">All-time average ratings, rider summaries, recent customer comments and deliveries rated 1 or 2 stars.</p>
+<div id="ratingsStatus" class="notice" aria-live="polite">Loading customer ratings…</div>
+<button type="button" id="refreshRatingsButton">Refresh ratings</button>
+<div class="grid" id="ratingsMetrics" style="margin-top:14px"></div>
+<h3 style="margin-top:20px">Rider rating averages</h3><div id="ratingsRiders" class="muted">Loading rider averages…</div>
+<h3 style="margin-top:20px">Low-rated deliveries</h3><div id="ratingsLow" class="muted">Loading low-rated deliveries…</div>
+<h3 style="margin-top:20px">Latest customer feedback</h3><div id="ratingsRecent" class="muted">Loading feedback…</div>
 </section>
 
 <section class="card" style="margin-top:18px" id="groceries">
@@ -278,6 +286,7 @@ footer{text-align:center;color:var(--muted);font-size:.85rem;padding:24px}
         await loadAdminRates();
         await loadShopApplications();
         await loadAdminParcels();
+        await loadAdminRatings();
       }
       if (profile?.role === "shop_owner") {
         document.getElementById("shopApplicationPanel").hidden = true;
@@ -697,6 +706,69 @@ footer{text-align:center;color:var(--muted);font-size:.85rem;padding:24px}
     }catch(e){status.textContent=e.message||"Could not load dispatch queue.";}
   }
   document.getElementById("refreshDispatchButton").addEventListener("click",loadDispatchQueue);
+
+  async function loadAdminRatings(){
+    const status=document.getElementById("ratingsStatus");
+    const metrics=document.getElementById("ratingsMetrics");
+    const ridersRoot=document.getElementById("ratingsRiders");
+    const lowRoot=document.getElementById("ratingsLow");
+    const recentRoot=document.getElementById("ratingsRecent");
+    status.textContent="Loading secure customer ratings…";
+    const {data:{session}}=await db.auth.getSession();
+    if(!session){status.textContent="Please sign in as an administrator.";return;}
+    try{
+      const response=await fetch(SUPABASE_URL+"/functions/v1/admin-delivery-ratings",{
+        headers:{apikey:SUPABASE_PUBLISHABLE_KEY,Authorization:"Bearer "+session.access_token}
+      });
+      const result=await response.json();
+      if(!response.ok||!result.success){
+        status.textContent=result.error==="ADMIN_ACCESS_REQUIRED"?"Administrator access required.":"Customer ratings could not be loaded.";
+        return;
+      }
+      status.textContent="Updated "+new Date(result.generated_at).toLocaleString()+". Averages include all recorded ratings.";
+      metrics.innerHTML="";
+      const s=result.summary||{};
+      const metricItems=[
+        ["Total ratings",s.total_ratings||0],
+        ["Average rider rating",s.average_rider_rating==null?"—":s.average_rider_rating+" / 5"],
+        ["Average service rating",s.average_service_rating==null?"—":s.average_service_rating+" / 5"],
+        ["Low-rated deliveries",s.low_rated_count||0]
+      ];
+      for(const [label,value] of metricItems){
+        const card=document.createElement("article");card.className="card";
+        const strong=document.createElement("strong");strong.style.fontSize="1.55rem";strong.textContent=String(value);
+        const caption=document.createElement("p");caption.className="muted";caption.textContent=label;
+        card.append(strong,caption);metrics.append(card);
+      }
+      const renderRatingRows=(root,rows,empty,detail)=>{
+        root.innerHTML="";
+        if(!rows?.length){root.textContent=empty;return;}
+        for(const row of rows){
+          const box=document.createElement("article");box.className="notice";box.style.margin="8px 0";
+          const title=document.createElement("strong");title.textContent=detail.title(row);
+          const info=document.createElement("p");info.className="muted";info.textContent=detail.info(row);
+          box.append(title,info);
+          if(row.feedback){const feedback=document.createElement("p");feedback.textContent="“"+row.feedback+"”";box.append(feedback);}
+          root.append(box);
+        }
+      };
+      renderRatingRows(ridersRoot,result.riders,"No rider ratings have been submitted yet.",{
+        title:r=>r.rider_name,
+        info:r=>r.rating_count+" rating(s) • Rider average "+r.average_rider_rating+" / 5 • Service average "+r.average_service_rating+" / 5"
+      });
+      renderRatingRows(lowRoot,result.low_rated,"No deliveries have received a low rating. This section updates when a rider or service rating is 2 stars or below.",{
+        title:r=>r.booking_type+" "+r.booking_reference+" • "+r.rider_name,
+        info:r=>"Rider "+r.rider_rating+" / 5 • Service "+r.service_rating+" / 5 • "+new Date(r.created_at).toLocaleString()
+      });
+      renderRatingRows(recentRoot,result.recent,"No customer feedback has been received yet.",{
+        title:r=>r.booking_type+" "+r.booking_reference+" • "+r.rider_name,
+        info:r=>"Rider "+r.rider_rating+" / 5 • Service "+r.service_rating+" / 5 • "+new Date(r.created_at).toLocaleString()
+      });
+    }catch(_){
+      status.textContent="Could not connect to the customer ratings service.";
+    }
+  }
+  document.getElementById("refreshRatingsButton").addEventListener("click",loadAdminRatings);
 
   async function loadAdminRates() {
     const status = document.getElementById("adminRateStatus");
