@@ -1,5 +1,5 @@
 const CACHE_NAME="kshetra27-shell-v1";
-const APP_SHELL=["./","./index.html","./manifest.webmanifest","./icon.svg"];
+const APP_SHELL=["./","./index.html","./manifest.webmanifest","./icon.svg","./icon-192.svg","./icon-512.svg","./icon-maskable.svg","./apple-touch-icon.svg"];
 self.addEventListener("install",event=>{
   event.waitUntil(caches.open(CACHE_NAME).then(cache=>cache.addAll(APP_SHELL)).then(()=>self.skipWaiting()));
 });
