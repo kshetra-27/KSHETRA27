@@ -307,7 +307,7 @@ footer{text-align:center;color:var(--muted);font-size:.85rem;padding:24px}
   document.getElementById("refreshNotifications").addEventListener("click",loadNotifications);
   async function loadMyOrders() {
     const target=document.getElementById("orderHistory");
-    const {data,error}=await db.from("orders").select("id,trip_id,created_at,status,pickup_area,delivery_area,total_paise,payment_status").eq("order_type","grocery").order("created_at",{ascending:false}).limit(20);
+    const {data,error}=await db.from("orders").select("id,trip_id,trip_assignments(trip_id),created_at,status,pickup_area,delivery_area,total_paise,payment_status").eq("order_type","grocery").order("created_at",{ascending:false}).limit(20);
     if(error){target.textContent="Your grocery order tracking could not be loaded.";return;}
     target.innerHTML="<h3>Grocery order tracking</h3>";
     if(!data?.length){target.append("No grocery orders yet.");return;}
@@ -318,7 +318,7 @@ footer{text-align:center;color:var(--muted);font-size:.85rem;padding:24px}
       const detail=document.createElement("p");detail.textContent=order.pickup_area+" → "+order.delivery_area+" • "+money(order.total_paise);
       const state=document.createElement("p");state.textContent="Current status: "+order.status.replaceAll("_"," ");
       const payment=document.createElement("small");payment.textContent="Payment: "+order.payment_status.replaceAll("_"," ")+" • "+new Date(order.created_at).toLocaleString();
-      item.append(id,detail,trackingTimeline(order.status,steps),state,payment);if(order.trip_id&&order.status!=="delivered"&&order.status!=="cancelled")addCustomerLiveLocation(item,order.trip_id);target.append(item);
+      item.append(id,detail,trackingTimeline(order.status,steps),state,payment);const linkedTrip=order.trip_id||order.trip_assignments?.[0]?.trip_id;if(linkedTrip&&order.status!=="delivered"&&order.status!=="cancelled")addCustomerLiveLocation(item,linkedTrip);target.append(item);
     }
   }
 
