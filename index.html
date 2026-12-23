@@ -65,7 +65,7 @@ footer{text-align:center;color:var(--muted);font-size:.85rem;padding:24px}
 </form>
 <div id="signedIn" hidden><p class="muted" id="userLabel"></p><button type="button" id="signOutButton">Sign out</button></div>
 <div id="myOrders" hidden style="margin-top:16px"><h3>My orders & parcel bookings</h3><section class="notice" style="margin:12px 0"><strong>Notifications <span id="notificationCount"></span></strong><button type="button" id="refreshNotifications" style="margin-left:8px">Refresh</button><div id="notificationList" aria-live="polite">Loading notifications…</div></section><div id="orderHistory" class="muted" aria-live="polite">Loading your orders…</div><div id="parcelHistory" class="muted"></div>
-<section class="notice" id="customerSupport" style="margin-top:16px">
+<section class="notice" id="customerSupport" hidden style="margin-top:16px">
 <h3>Customer support</h3><p class="muted">Create a ticket for an order, parcel, payment or account issue. Our team can reply here.</p>
 <form id="supportTicketForm">
 <label for="supportCategory">Issue type</label><select id="supportCategory"><option value="order">Grocery order</option><option value="parcel">Parcel</option><option value="payment">Payment</option><option value="account">Account</option><option value="other">Other</option></select>
@@ -338,6 +338,7 @@ footer{text-align:center;color:var(--muted);font-size:.85rem;padding:24px}
       }
       if (profile?.role === "customer") {
         document.getElementById("riderApplicationPanel").hidden = false;
+        document.getElementById("customerSupport").hidden = false;
         await loadCustomerSupport();
         await loadShopApplicationStatus();
         await loadRiderApplicationStatus();
