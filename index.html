@@ -59,6 +59,33 @@ footer{text-align:center;color:var(--muted);font-size:.85rem;padding:24px}
 <div id="signedIn" hidden><p class="muted" id="userLabel"></p><button type="button" id="signOutButton">Sign out</button></div>
 <div id="myOrders" hidden style="margin-top:16px"><h3>My grocery orders</h3><div id="orderHistory" class="muted" aria-live="polite">Loading your orders…</div></div>
 </section>
+<section class="card" id="riderApplicationPanel">
+<h2>Apply as a delivery partner</h2>
+<p class="muted">Bike riders can apply for Allagadda–Ahobilam trips. Applications require admin approval before trip access is granted.</p>
+<form id="riderApplicationForm">
+<label for="riderFullName">Full name</label><input id="riderFullName" required maxlength="120" placeholder="Your full name">
+<label for="riderPhone">Mobile number</label><input id="riderPhone" required minlength="8" maxlength="20" type="tel" placeholder="Mobile number">
+<label for="riderVehicle">Vehicle</label><input id="riderVehicle" value="Bike" readonly>
+<label for="riderRegistration">Bike registration number</label><input id="riderRegistration" required minlength="4" maxlength="20" placeholder="e.g. AP xx XX 1234">
+<label for="riderArea">Base area</label><select id="riderArea"><option>Allagadda</option><option>Ahobilam</option></select>
+<button id="riderApplyButton" type="submit">Submit rider application</button>
+</form><p id="riderApplicationMsg" class="muted" aria-live="polite"></p>
+</section>
+<section class="card" id="riderDashboard" hidden>
+<h2>Delivery partner dashboard</h2>
+<p class="muted">Your assigned Allagadda → Ahobilam round trips. Confirm each trip status when you start and finish the full round trip.</p>
+<div id="riderTripsList" class="muted">Loading assigned trips…</div>
+</section>
+<section class="card" id="adminRiderPanel" hidden style="margin-top:16px">
+<h2>Rider applications & trip scheduling</h2>
+<div id="riderApplicationsList" class="muted">Loading applications…</div>
+<form id="adminCreateTripForm">
+<label for="tripRiderSelect">Approved rider</label><select id="tripRiderSelect" required></select>
+<label for="tripScheduledAt">Scheduled trip date and time</label><input id="tripScheduledAt" type="datetime-local" required>
+<button id="createTripButton" type="submit">Assign ₹200 round trip</button>
+</form>
+<p id="adminTripMsg" class="muted" aria-live="polite"></p>
+</section>
 <section class="card" id="shopApplicationPanel">
 <h2>Register as a shop partner</h2>
 <p class="muted">Allagadda and Ahobilam shopkeepers can apply. Your shop becomes visible only after KSHETRA27 admin approval. Sign in first.</p>
@@ -172,11 +199,17 @@ footer{text-align:center;color:var(--muted);font-size:.85rem;padding:24px}
     document.getElementById("shopOwnerPanel").hidden = true;
     document.getElementById("shopApplicationPanel").hidden = false;
     document.getElementById("adminApplicationsPanel").hidden = true;
+    document.getElementById("riderDashboard").hidden = true;
+    document.getElementById("riderApplicationPanel").hidden = true;
+    document.getElementById("adminRiderPanel").hidden = true;
     if (session) {
       await loadMyOrders();
       const { data: profile } = await db.from("profiles").select("role").eq("id", session.user.id).maybeSingle();
       if (profile?.role === "admin") {
         adminPanel.hidden = false;
+        document.getElementById("adminRiderPanel").hidden = false;
+        await loadRiderApplications();
+        await loadApprovedRiders();
         document.getElementById("adminApplicationsPanel").hidden = false;
         await loadAdminRates();
         await loadShopApplications();
@@ -187,7 +220,13 @@ footer{text-align:center;color:var(--muted);font-size:.85rem;padding:24px}
         await loadOwnedShops();
       }
       if (profile?.role === "customer") {
+        document.getElementById("riderApplicationPanel").hidden = false;
         await loadShopApplicationStatus();
+        await loadRiderApplicationStatus();
+      }
+      if (profile?.role === "rider") {
+        document.getElementById("riderDashboard").hidden = false;
+        await loadRiderTrips();
       }
     }
   }
@@ -251,6 +290,69 @@ footer{text-align:center;color:var(--muted);font-size:.85rem;padding:24px}
 
   db.auth.onAuthStateChange(() => { refreshAccount(); });
   refreshAccount();
+
+  async function loadRiderApplicationStatus(){
+    const {data:{session}}=await db.auth.getSession();if(!session)return;
+    const {data,error}=await db.from("rider_applications").select("status,admin_note").eq("user_id",session.user.id).order("created_at",{ascending:false}).limit(1).maybeSingle();
+    const msg=document.getElementById("riderApplicationMsg");
+    if(error){msg.textContent="Could not load application status.";return;}
+    if(data?.status==="pending")msg.textContent="Your rider application is awaiting approval.";
+    if(data?.status==="rejected")msg.textContent="Your rider application was not approved. "+(data.admin_note||"Please contact KSHETRA27 support.");
+  }
+  document.getElementById("riderApplicationForm").addEventListener("submit",async(e)=>{
+    e.preventDefault();const button=document.getElementById("riderApplyButton"),msg=document.getElementById("riderApplicationMsg");
+    const {data:{session}}=await db.auth.getSession();if(!session){msg.textContent="Please sign in first.";return;}
+    button.disabled=true;msg.textContent="Submitting application…";
+    const {error}=await db.from("rider_applications").insert({user_id:session.user.id,full_name:document.getElementById("riderFullName").value.trim(),phone:document.getElementById("riderPhone").value.trim(),vehicle_type:"Bike",registration_number:document.getElementById("riderRegistration").value.trim().toUpperCase(),area:document.getElementById("riderArea").value});
+    button.disabled=false;msg.textContent=error?(error.code==="23505"?"You already have a pending rider application.":"Application could not be submitted. Check the details."):"Application submitted. Admin approval is required before receiving trips.";
+  });
+  async function adminRiderRequest(method,body){
+    const {data:{session}}=await db.auth.getSession();
+    return fetch(SUPABASE_URL+"/functions/v1/admin-rider-operations",{method,headers:{"apikey":SUPABASE_PUBLISHABLE_KEY,"Authorization":"Bearer "+session.access_token,"Content-Type":"application/json"},...(body?{body:JSON.stringify(body)}:{})});
+  }
+  async function loadRiderApplications(){
+    const target=document.getElementById("riderApplicationsList"),res=await adminRiderRequest("GET"),out=await res.json();
+    if(!res.ok||!out.success){target.textContent="Could not load rider applications.";return;}
+    target.innerHTML="";if(!out.applications?.length){target.textContent="No pending rider applications.";return;}
+    for(const a of out.applications){
+      const row=document.createElement("div");row.className="notice";row.style.marginTop="8px";
+      const detail=document.createElement("p");detail.textContent=a.full_name+" • "+a.phone+" • Bike "+a.registration_number+" • "+a.area;
+      const yes=document.createElement("button");yes.type="button";yes.textContent="Approve rider";
+      const no=document.createElement("button");no.type="button";no.textContent="Reject";no.style.marginLeft="8px";no.style.background="#8b3030";
+      const review=async(approve)=>{yes.disabled=true;no.disabled=true;const r=await adminRiderRequest("POST",{action:"review",application_id:a.id,approve});const v=await r.json();if(!r.ok||!v.success){alert(v.error||"Review failed");yes.disabled=false;no.disabled=false;return;}await loadRiderApplications();await loadApprovedRiders();};
+      yes.addEventListener("click",()=>review(true));no.addEventListener("click",()=>review(false));row.append(detail,yes,no);target.append(row);
+    }
+  }
+  async function loadApprovedRiders(){
+    const select=document.getElementById("tripRiderSelect");select.innerHTML="";
+    const {data,error}=await db.from("profiles").select("id,full_name,phone").eq("role","rider").order("full_name");
+    if(error||!data?.length){const o=document.createElement("option");o.value="";o.textContent="No approved riders yet";select.append(o);return;}
+    for(const rider of data){const o=document.createElement("option");o.value=rider.id;o.textContent=(rider.full_name||"Rider")+" • "+(rider.phone||"");select.append(o);}
+  }
+  document.getElementById("adminCreateTripForm").addEventListener("submit",async(e)=>{
+    e.preventDefault();const button=document.getElementById("createTripButton"),msg=document.getElementById("adminTripMsg");
+    button.disabled=true;msg.textContent="Creating assigned trip…";
+    const res=await adminRiderRequest("POST",{action:"create_trip",rider_id:document.getElementById("tripRiderSelect").value,scheduled_at:new Date(document.getElementById("tripScheduledAt").value).toISOString()});
+    const out=await res.json();button.disabled=false;
+    msg.textContent=!res.ok||!out.success?(out.error||"Could not create trip."):"Trip assigned. Rider payout: ₹200 for the completed round trip.";
+  });
+  async function loadRiderTrips(){
+    const target=document.getElementById("riderTripsList");
+    const {data,error}=await db.from("trips").select("id,origin_area,destination_area,scheduled_at,status,rider_payout_paise").order("scheduled_at",{ascending:false});
+    if(error){target.textContent="Could not load your assigned trips.";return;}
+    target.innerHTML="";if(!data?.length){target.textContent="No trips assigned yet.";return;}
+    for(const trip of data){
+      const card=document.createElement("div");card.className="notice";card.style.marginTop="10px";
+      const detail=document.createElement("p");detail.textContent=trip.origin_area+" → "+trip.destination_area+" → "+trip.origin_area+" • "+(trip.scheduled_at?new Date(trip.scheduled_at).toLocaleString():"Schedule pending")+" • Rider payout ₹"+(Number(trip.rider_payout_paise||0)/100)+" • "+trip.status;
+      card.append(detail);
+      if(trip.status==="assigned"||trip.status==="started"){
+        const button=document.createElement("button");button.type="button";button.textContent=trip.status==="assigned"?"Start trip":"Complete round trip";
+        button.addEventListener("click",async()=>{button.disabled=true;const {data:result,error:rpcError}=await db.rpc("rider_update_trip_status",{p_trip_id:trip.id,p_new_status:trip.status==="assigned"?"started":"completed"});if(rpcError||!result?.success){button.disabled=false;alert(rpcError?.message||"Trip update failed.");return;}await loadRiderTrips();});
+        card.append(button);
+      }
+      target.append(card);
+    }
+  }
 
   async function loadShopApplicationStatus() {
     const msg = document.getElementById("shopApplicationMsg");
