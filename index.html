@@ -162,6 +162,12 @@ footer{text-align:center;color:var(--muted);font-size:.85rem;padding:24px}
 <button type="button" id="refreshOpsButton">Refresh operations</button>
 <div class="grid" id="opsMetrics" style="margin-top:14px"></div>
 <h3 style="margin-top:22px">Rider trips</h3><div id="opsTrips" class="muted">Loading trips…</div>
+<hr><h2>Dispatch — assign bookings to a trip</h2>
+<p class="muted">Only accepted/packed grocery orders and customer-accepted parcels appear here. Choose an assigned Allagadda → Ahobilam round trip to dispatch the booking.</p>
+<div id="dispatchStatus" class="notice" aria-live="polite">Loading dispatch queue…</div>
+<button type="button" id="refreshDispatchButton">Refresh dispatch queue</button>
+<h3>Ready grocery orders</h3><div id="dispatchOrders" class="muted">Loading orders…</div>
+<h3>Accepted parcel requests</h3><div id="dispatchParcels" class="muted">Loading parcels…</div>
 <h3 style="margin-top:22px">Recent grocery orders</h3><div id="opsOrders" class="muted">Loading orders…</div>
 <h3 style="margin-top:22px">Recent parcel requests</h3><div id="opsParcels" class="muted">Loading parcel requests…</div>
 <hr><h2>Administrator — delivery charges</h2>
@@ -268,6 +274,7 @@ footer{text-align:center;color:var(--muted);font-size:.85rem;padding:24px}
         await loadApprovedRiders();
         document.getElementById("adminApplicationsPanel").hidden = false;
         await loadOperationsDashboard();
+        await loadDispatchQueue();
         await loadAdminRates();
         await loadShopApplications();
         await loadAdminParcels();
@@ -567,6 +574,42 @@ footer{text-align:center;color:var(--muted);font-size:.85rem;padding:24px}
     }catch(_){status.textContent="Could not connect to the operations dashboard.";}
   }
   document.getElementById("refreshOpsButton").addEventListener("click",loadOperationsDashboard);
+
+  async function dispatchApi(method="GET",body){
+    const {data:{session}}=await db.auth.getSession();
+    if(!session)throw new Error("Please sign in as administrator.");
+    const response=await fetch(SUPABASE_URL+"/functions/v1/admin-dispatch",{method,headers:{apikey:SUPABASE_PUBLISHABLE_KEY,Authorization:"Bearer "+session.access_token,"Content-Type":"application/json"},...(body?{body:JSON.stringify(body)}:{})});
+    const result=await response.json();
+    if(!response.ok||!result.success)throw new Error(result.error||"Dispatch request failed.");
+    return result;
+  }
+  async function loadDispatchQueue(){
+    const status=document.getElementById("dispatchStatus");
+    status.textContent="Loading eligible bookings and scheduled trips…";
+    try{
+      const data=await dispatchApi();
+      status.textContent="Queue refreshed. Assign only when the shop has packed the grocery order or the parcel customer has accepted the quote.";
+      const orderRoot=document.getElementById("dispatchOrders"),parcelRoot=document.getElementById("dispatchParcels");
+      const tripOptions=data.trips||[];
+      const makeCard=(kind,row)=>{
+        const box=document.createElement("article");box.className="notice";box.style.margin="10px 0";
+        const title=document.createElement("strong");
+        title.textContent=kind==="order"?"Grocery • "+row.id.slice(0,8).toUpperCase()+" • "+row.status:"Parcel • "+row.id.slice(0,8).toUpperCase()+" • "+row.parcel_stage;
+        const detail=document.createElement("p");detail.className="muted";
+        detail.textContent=kind==="order"?row.pickup_area+" → "+row.delivery_area+" • "+row.delivery_address+" • "+row.customer_phone+" • ₹"+(Number(row.total_paise||0)/100).toFixed(2):row.pickup_area+" → "+row.delivery_area+" • "+row.parcel_description+" • "+row.pickup_address+" → "+row.delivery_address+" • "+row.recipient_name+" • "+row.recipient_phone+" • Waiting "+row.waiting_minutes+" min";
+        const select=document.createElement("select");select.setAttribute("aria-label","Choose scheduled trip");
+        const first=document.createElement("option");first.value="";first.textContent=tripOptions.length?"Choose trip and rider":"No scheduled trips available";select.append(first);
+        for(const trip of tripOptions){const option=document.createElement("option");option.value=trip.id;option.textContent=new Date(trip.scheduled_at).toLocaleString()+" • "+(trip.rider?.name||"Rider");select.append(option);}
+        const button=document.createElement("button");button.type="button";button.textContent="Assign to trip";button.disabled=!tripOptions.length;
+        button.addEventListener("click",async()=>{if(!select.value){status.textContent="Choose a trip first.";return;}button.disabled=true;try{await dispatchApi("POST",{action:kind==="order"?"assign_order":"assign_parcel",...(kind==="order"?{order_id:row.id}:{parcel_id:row.id}),trip_id:select.value});status.textContent="Booking assigned successfully.";await loadDispatchQueue();await loadOperationsDashboard();}catch(e){status.textContent=e.message||"Assignment failed.";button.disabled=false;}});
+        box.append(title,detail,select,button);return box;
+      };
+      orderRoot.innerHTML="";if(!data.orders?.length)orderRoot.textContent="No accepted or packed grocery orders awaiting a trip.";else for(const row of data.orders)orderRoot.append(makeCard("order",row));
+      parcelRoot.innerHTML="";if(!data.parcels?.length)parcelRoot.textContent="No accepted parcels awaiting a trip.";else for(const row of data.parcels)parcelRoot.append(makeCard("parcel",row));
+      if(!tripOptions.length)status.textContent+=" No assigned trips are currently available; schedule a rider trip first.";
+    }catch(e){status.textContent=e.message||"Could not load dispatch queue.";}
+  }
+  document.getElementById("refreshDispatchButton").addEventListener("click",loadDispatchQueue);
 
   async function loadAdminRates() {
     const status = document.getElementById("adminRateStatus");
