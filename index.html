@@ -91,6 +91,9 @@ footer{text-align:center;color:var(--muted);font-size:.85rem;padding:24px}
 <h2>Delivery partner dashboard</h2>
 <p class="muted">Your assigned Allagadda → Ahobilam round trips. Confirm each trip status when you start and finish the full round trip.</p>
 <div id="riderTripsList" class="muted">Loading assigned trips…</div>
+<hr><h3>My earnings & settlements</h3>
+<div id="riderPayoutSummary" class="notice" aria-live="polite">Loading payout history…</div>
+<div id="riderPayoutHistory" aria-live="polite"></div>
 </section>
 <section class="card" id="adminRiderPanel" hidden style="margin-top:16px">
 <h2>Rider applications & trip scheduling</h2>
@@ -186,6 +189,11 @@ footer{text-align:center;color:var(--muted);font-size:.85rem;padding:24px}
 <button type="submit" id="saveExpenseButton">Save expense</button>
 </form>
 <h3>Recent recorded expenses</h3><div id="financeExpenses" class="muted">No expenses loaded.</div>
+<hr><h2>Rider earnings & settlements</h2>
+<p class="muted">A pending payout is created once a trip is completed. Mark a payout paid only after the real-world payment has been made. This records the settlement; it does not transfer money.</p>
+<div id="adminPayoutSummary" class="notice" aria-live="polite">Loading rider payouts…</div>
+<button type="button" id="refreshAdminPayouts">Refresh rider payouts</button>
+<div id="adminPayoutList" aria-live="polite"></div>
 <p class="muted">Estimated operating surplus = delivery revenue − completed-trip rider payouts − expenses recorded here. It is not net profit: taxes, refunds, shop settlements and other overheads are excluded. Enter actual fuel costs; the dashboard does not invent petrol usage or prices.</p>
 <hr>
 <hr>
@@ -369,6 +377,53 @@ footer{text-align:center;color:var(--muted);font-size:.85rem;padding:24px}
     const response=await fetch(SUPABASE_URL+"/functions/v1/admin-financial-dashboard",{method:body?"POST":"GET",headers:{apikey:SUPABASE_PUBLISHABLE_KEY,Authorization:"Bearer "+session.access_token,...(body?{"Content-Type":"application/json"}:{})},...(body?{body:JSON.stringify(body)}:{})});
     const result=await response.json().catch(()=>({}));if(!response.ok||!result.success)throw new Error(result.detail||result.error||"Financial dashboard request failed.");return result;
   }
+
+  async function payoutApi(method="GET",body=null){
+    const {data:{session}}=await db.auth.getSession();if(!session)throw new Error("Please sign in again.");
+    const response=await fetch(SUPABASE_URL+"/functions/v1/rider-payouts",{method,headers:{apikey:SUPABASE_PUBLISHABLE_KEY,Authorization:"Bearer "+session.access_token,...(body?{"Content-Type":"application/json"}:{})},...(body?{body:JSON.stringify(body)}:{})});
+    const result=await response.json().catch(()=>({}));if(!response.ok||!result.success)throw new Error(result.detail||result.error||"Payout request failed.");return result;
+  }
+  const payoutMoney=v=>new Intl.NumberFormat("en-IN",{style:"currency",currency:"INR",maximumFractionDigits:2}).format((Number(v)||0)/100);
+  async function loadRiderPayouts(){
+    const summary=document.getElementById("riderPayoutSummary"),list=document.getElementById("riderPayoutHistory");if(!summary||!list)return;
+    summary.textContent="Loading your payout history…";
+    try{const d=await payoutApi();summary.textContent="Pending: "+payoutMoney(d.summary.pending_paise)+" • Paid: "+payoutMoney(d.summary.paid_paise)+" • Total earned: "+payoutMoney(d.summary.total_paise);
+      list.innerHTML="";if(!d.payouts?.length){list.textContent="No completed trips have generated payout records yet.";return;}
+      for(const p of d.payouts){const row=document.createElement("article");row.className="notice";row.style.margin="8px 0";
+        const title=document.createElement("strong");title.textContent="Trip "+p.trip_id.slice(0,8).toUpperCase()+" • "+payoutMoney(p.amount_paise);
+        const detail=document.createElement("p");detail.className="muted";detail.textContent=(p.trip?.origin_area||"Allagadda")+" → "+(p.trip?.destination_area||"Ahobilam")+" → "+(p.trip?.origin_area||"Allagadda")+" • "+(p.trip?.scheduled_at?new Date(p.trip.scheduled_at).toLocaleString():"Date unavailable");
+        const state=document.createElement("p");state.textContent=p.status==="paid"?"PAID • "+(p.paid_at?new Date(p.paid_at).toLocaleString():"Settlement recorded"):"PENDING ADMIN SETTLEMENT";
+        row.append(title,detail,state);if(p.payment_reference){const ref=document.createElement("p");ref.className="muted";ref.textContent="Payment reference: "+p.payment_reference;row.append(ref);}list.append(row);
+      }
+    }catch(e){summary.textContent=e.message||"Could not load your payout history.";}
+  }
+  async function loadAdminPayouts(){
+    const summary=document.getElementById("adminPayoutSummary"),list=document.getElementById("adminPayoutList");if(!summary||!list)return;
+    summary.textContent="Loading rider payout ledger…";
+    try{const d=await payoutApi();summary.textContent="Pending: "+payoutMoney(d.summary.pending_paise)+" • Paid: "+payoutMoney(d.summary.paid_paise)+" • Total: "+payoutMoney(d.summary.total_paise)+" • Completed trips: "+d.summary.trip_count;
+      list.innerHTML="";if(!d.payouts?.length){list.textContent="No completed trips have generated rider payout records yet.";return;}
+      for(const p of d.payouts){const row=document.createElement("article");row.className="notice";row.style.margin="10px 0";
+        const title=document.createElement("strong");title.textContent=(p.rider?.full_name||"Rider")+" • "+payoutMoney(p.amount_paise)+" • "+p.status.toUpperCase();
+        const detail=document.createElement("p");detail.className="muted";detail.textContent=(p.rider?.phone||"No phone listed")+" • "+(p.trip?.origin_area||"Allagadda")+" → "+(p.trip?.destination_area||"Ahobilam")+" → "+(p.trip?.origin_area||"Allagadda")+" • "+(p.trip?.scheduled_at?new Date(p.trip.scheduled_at).toLocaleString():"Date unavailable")+" • Trip "+p.trip_id.slice(0,8).toUpperCase();
+        row.append(title,detail);
+        if(p.status==="paid"){const paid=document.createElement("p");paid.textContent="Paid on "+new Date(p.paid_at).toLocaleString()+(p.payment_reference?" • Ref: "+p.payment_reference:"")+(p.admin_note?" • Note: "+p.admin_note:"");row.append(paid);}
+        else{
+          const date=document.createElement("input");date.type="date";date.required=true;date.value=new Date(Date.now()-new Date().getTimezoneOffset()*60000).toISOString().slice(0,10);
+          const ref=document.createElement("input");ref.maxLength=120;ref.placeholder="Payment reference (optional)";
+          const note=document.createElement("input");note.maxLength=500;note.placeholder="Admin note (optional)";
+          const save=document.createElement("button");save.type="button";save.textContent="Record ₹"+(Number(p.amount_paise)/100).toFixed(2)+" as paid";
+          const msg=document.createElement("p");msg.className="muted";msg.setAttribute("aria-live","polite");
+          save.addEventListener("click",async()=>{if(!date.value){msg.textContent="Select the payment date.";return;}save.disabled=true;msg.textContent="Recording settlement…";
+            try{await payoutApi("POST",{payout_id:p.id,paid_date:date.value,payment_reference:ref.value,admin_note:note.value});msg.textContent="Settlement recorded. No money was transferred by the website.";await loadAdminPayouts();}
+            catch(e){msg.textContent=e.message||"Could not record settlement.";save.disabled=false;}
+          });
+          row.append(date,ref,note,save,msg);
+        }
+        list.append(row);
+      }
+    }catch(e){summary.textContent=e.message||"Could not load rider payout records.";}
+  }
+  document.getElementById("refreshAdminPayouts").addEventListener("click",loadAdminPayouts);
   const inr=paise=>new Intl.NumberFormat("en-IN",{style:"currency",currency:"INR",maximumFractionDigits:2}).format((Number(paise)||0)/100);
   function financeMetric(label,value){const el=document.createElement("article");el.className="notice";el.style.margin="6px 0";const t=document.createElement("small");t.className="muted";t.textContent=label;const v=document.createElement("strong");v.style.display="block";v.style.fontSize="1.2rem";v.textContent=value;el.append(t,v);return el;}
   function paintFinanceMetrics(id,items){const root=document.getElementById(id);root.innerHTML="";for(const [label,value] of items)root.append(financeMetric(label,value));}
@@ -437,6 +492,7 @@ footer{text-align:center;color:var(--muted);font-size:.85rem;padding:24px}
         await loadAdminSupport();
         await loadAdminAccounts();
         await loadAdminFinancials();
+        await loadAdminPayouts();
         await loadAdminRatings();
       }
       if (profile?.role === "shop_owner") {
@@ -454,6 +510,7 @@ footer{text-align:center;color:var(--muted);font-size:.85rem;padding:24px}
       if (profile?.role === "rider") {
         document.getElementById("riderDashboard").hidden = false;
         await loadRiderTrips();
+        await loadRiderPayouts();
       }
     }
   }
