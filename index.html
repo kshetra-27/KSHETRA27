@@ -166,6 +166,12 @@ footer{text-align:center;color:var(--muted);font-size:.85rem;padding:24px}
 
 <section class="card" id="adminPanel" hidden style="margin-top:18px">
 <h2>KSHETRA27 Operations Dashboard</h2>
+<h2>Customer & account management</h2>
+<p class="muted">Review registered accounts and their grocery, parcel and support activity. Admin accounts are protected. Temporary or permanent bans prevent sign-in; unban restores access.</p>
+<div id="accountAdminStatus" class="notice" aria-live="polite">Loading account data…</div>
+<div style="display:flex;gap:8px;flex-wrap:wrap;margin:10px 0"><input id="accountSearch" type="search" placeholder="Search name, email or phone" aria-label="Search accounts"><button type="button" id="refreshAccounts">Refresh accounts</button></div>
+<div id="accountAdminList" aria-live="polite"></div>
+<hr>
 <p class="muted">Live overview of scheduled trips, rider activity, grocery orders and parcel requests. Refresh to fetch the latest data.</p>
 <div id="opsStatus" class="notice" aria-live="polite">Loading operations dashboard…</div>
 <button type="button" id="refreshOpsButton">Refresh operations</button>
@@ -298,6 +304,49 @@ footer{text-align:center;color:var(--muted);font-size:.85rem;padding:24px}
   document.getElementById("refreshSupportTickets").addEventListener("click",loadCustomerSupport);
   document.getElementById("refreshSupportAdmin").addEventListener("click",loadAdminSupport);
 
+  async function accountAdminApi(body=null){
+    const {data:{session}}=await db.auth.getSession();if(!session)throw new Error("Please sign in again.");
+    const response=await fetch(SUPABASE_URL+"/functions/v1/admin-customer-accounts",{method:body?"POST":"GET",headers:{apikey:SUPABASE_PUBLISHABLE_KEY,Authorization:"Bearer "+session.access_token,...(body?{"Content-Type":"application/json"}:{})},...(body?{body:JSON.stringify(body)}:{})});
+    const result=await response.json().catch(()=>({}));if(!response.ok||!result.success)throw new Error(result.error||"Account request failed.");return result;
+  }
+  let accountAdminRows=[];
+  function renderAccountAdmin(){
+    const root=document.getElementById("accountAdminList"),term=(document.getElementById("accountSearch").value||"").trim().toLowerCase();root.innerHTML="";
+    const rows=accountAdminRows.filter(u=>[u.full_name,u.email,u.phone,u.role].some(v=>(v||"").toLowerCase().includes(term)));
+    if(!rows.length){root.textContent=accountAdminRows.length?"No accounts match your search.":"No registered accounts found.";return;}
+    for(const u of rows){
+      const card=document.createElement("article");card.className="notice";card.style.margin="10px 0";
+      const name=document.createElement("strong");name.textContent=u.full_name||"Unnamed account";
+      const banned=!!u.banned_until&&Date.parse(u.banned_until)>Date.now();
+      const meta=document.createElement("p");meta.className="muted";meta.textContent=[u.email,u.phone,u.role,"Joined "+new Date(u.created_at).toLocaleDateString(),u.last_sign_in_at?"Last sign-in "+new Date(u.last_sign_in_at).toLocaleString():"Never signed in",banned?"BLOCKED until "+new Date(u.banned_until).toLocaleString():"Account active"].filter(Boolean).join(" • ");
+      const activity=document.createElement("p");activity.textContent="Grocery orders: "+u.grocery_orders+" | Parcels: "+u.parcels+" | Support tickets: "+u.support_tickets;
+      card.append(name,meta,activity);
+      if(u.role!=="admin"){
+        const controls=document.createElement("div");controls.style.display="flex";controls.style.gap="8px";controls.style.flexWrap="wrap";
+        if(banned){const unban=document.createElement("button");unban.type="button";unban.textContent="Unblock account";unban.addEventListener("click",()=>changeAccountBan(u,"unban"));controls.append(unban);}
+        else{const duration=document.createElement("select");for(const [v,l] of [["24h","24 hours"],["168h","7 days"],["720h","30 days"],["876000h","Permanent (100 years)"]]){const o=document.createElement("option");o.value=v;o.textContent=l;duration.append(o);}
+          const ban=document.createElement("button");ban.type="button";ban.textContent="Block account";ban.addEventListener("click",()=>changeAccountBan(u,"ban",duration.value));controls.append(duration,ban);}
+        card.append(controls);
+      }else{const protectedNote=document.createElement("small");protectedNote.textContent="Administrator account — protected from blocking here.";card.append(protectedNote);}
+      root.append(card);
+    }
+  }
+  async function changeAccountBan(user,action,duration){
+    const promptText=action==="ban"?"Block "+(user.full_name||user.email||"this account")+"? They will not be able to sign in for the selected duration.":"Restore sign-in access for "+(user.full_name||user.email||"this account")+"?";
+    if(!confirm(promptText))return;
+    const status=document.getElementById("accountAdminStatus");status.textContent="Updating account access…";
+    try{const result=await accountAdminApi({action,user_id:user.id,...(duration?{duration}:{})});status.textContent=action==="ban"?"Account blocked successfully.":"Account unblocked successfully.";await loadAdminAccounts();}
+    catch(e){status.textContent=e.message||"Could not update account.";}
+  }
+  async function loadAdminAccounts(){
+    const status=document.getElementById("accountAdminStatus"),root=document.getElementById("accountAdminList");if(!status||!root)return;
+    status.textContent="Loading registered accounts and activity…";
+    try{const result=await accountAdminApi();accountAdminRows=result.users||[];status.textContent="Loaded "+accountAdminRows.length+" accounts • Updated "+new Date(result.generated_at).toLocaleString()+". Showing up to "+result.limit+" accounts.";renderAccountAdmin();}
+    catch(e){status.textContent=e.message||"Could not load account data.";}
+  }
+  document.getElementById("refreshAccounts").addEventListener("click",loadAdminAccounts);
+  document.getElementById("accountSearch").addEventListener("input",renderAccountAdmin);
+
   async function refreshAccount() {
     const { data: { session } } = await db.auth.getSession();
     document.getElementById("authForm").hidden = !!session;
@@ -329,6 +378,7 @@ footer{text-align:center;color:var(--muted);font-size:.85rem;padding:24px}
         await loadShopApplications();
         await loadAdminParcels();
         await loadAdminSupport();
+        await loadAdminAccounts();
         await loadAdminRatings();
       }
       if (profile?.role === "shop_owner") {
