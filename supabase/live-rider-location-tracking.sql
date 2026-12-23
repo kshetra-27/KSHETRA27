@@ -12,6 +12,7 @@ grant select,insert,update on public.trip_locations to authenticated;
 create policy trip_locations_read_authorized on public.trip_locations for select to authenticated using (
  rider_id=(select auth.uid())
  or exists(select 1 from public.orders o where o.trip_id=trip_locations.trip_id and o.customer_id=(select auth.uid()))
+ or exists(select 1 from public.trip_assignments ta join public.orders o on o.id=ta.order_id where ta.trip_id=trip_locations.trip_id and o.customer_id=(select auth.uid()))
  or exists(select 1 from public.parcel_requests p where p.trip_id=trip_locations.trip_id and p.customer_id=(select auth.uid()))
 );
 create policy trip_locations_rider_insert on public.trip_locations for insert to authenticated with check (
@@ -43,6 +44,7 @@ as $$
  from public.trip_locations l
  where l.trip_id=p_trip_id and l.updated_at>now()-interval '2 minutes'
    and (exists(select 1 from public.orders o where o.trip_id=p_trip_id and o.customer_id=(select auth.uid()))
+     or exists(select 1 from public.trip_assignments ta join public.orders o on o.id=ta.order_id where ta.trip_id=p_trip_id and o.customer_id=(select auth.uid()))
      or exists(select 1 from public.parcel_requests p where p.trip_id=p_trip_id and p.customer_id=(select auth.uid())))
 $$;
 revoke all on function public.customer_get_trip_location(uuid) from public,anon;
