@@ -169,6 +169,9 @@ footer{text-align:center;color:var(--muted);font-size:.85rem;padding:24px}
     document.getElementById("myOrders").hidden = !session;
     const adminPanel = document.getElementById("adminPanel");
     adminPanel.hidden = true;
+    document.getElementById("shopOwnerPanel").hidden = true;
+    document.getElementById("shopApplicationPanel").hidden = false;
+    document.getElementById("adminApplicationsPanel").hidden = true;
     if (session) {
       await loadMyOrders();
       const { data: profile } = await db.from("profiles").select("role").eq("id", session.user.id).maybeSingle();
