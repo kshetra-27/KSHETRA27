@@ -182,6 +182,13 @@ footer{text-align:center;color:var(--muted);font-size:.85rem;padding:24px}
 <div id="financeStatus" class="notice" aria-live="polite">Loading financial summary…</div>
 <h3>All-time summary</h3><div class="grid" id="financeAllTime"></div>
 <h3>Current month</h3><div class="grid" id="financeMonth"></div>
+<hr><h2>Monthly business-owner report</h2>
+<p class="muted">Select any month to review delivery charges, grocery product value (separate), rider payout costs, actual rider settlements and recorded operating expenses.</p>
+<div class="form-row"><label for="businessReportMonth">Report month</label><input id="businessReportMonth" type="month" required><button type="button" id="generateBusinessReport">Generate monthly report</button><button type="button" id="downloadBusinessReport">Download report CSV</button></div>
+<div id="businessReportStatus" class="notice" aria-live="polite">Choose a month and generate the report.</div>
+<div class="grid" id="businessReportMetrics"></div>
+<h3>Report details</h3><div id="businessReportDetails" aria-live="polite"></div>
+<p class="muted">Accounting basis: delivered bookings are grouped by booking creation month (there is no delivered_at timestamp); completed trips and payout costs by scheduled trip month; expenses by expense date; settlements by actual recorded paid date. Parcel payment collection is not separately tracked. Estimated operating surplus is not audited net profit and excludes taxes, shop settlements, refunds and other overheads.</p>
 <h3>Record an operating expense</h3>
 <form id="expenseForm">
 <label for="expenseDate">Expense date</label><input id="expenseDate" type="date" required>
@@ -376,9 +383,10 @@ footer{text-align:center;color:var(--muted);font-size:.85rem;padding:24px}
   document.getElementById("refreshAccounts").addEventListener("click",loadAdminAccounts);
   document.getElementById("accountSearch").addEventListener("input",renderAccountAdmin);
 
-  async function financeApi(body=null){
+  async function financeApi(body=null,month=null){
     const {data:{session}}=await db.auth.getSession();if(!session)throw new Error("Please sign in again.");
-    const response=await fetch(SUPABASE_URL+"/functions/v1/admin-financial-dashboard",{method:body?"POST":"GET",headers:{apikey:SUPABASE_PUBLISHABLE_KEY,Authorization:"Bearer "+session.access_token,...(body?{"Content-Type":"application/json"}:{})},...(body?{body:JSON.stringify(body)}:{})});
+    const endpoint=SUPABASE_URL+"/functions/v1/admin-financial-dashboard"+(month?"?month="+encodeURIComponent(month):"");
+    const response=await fetch(endpoint,{method:body?"POST":"GET",headers:{apikey:SUPABASE_PUBLISHABLE_KEY,Authorization:"Bearer "+session.access_token,...(body?{"Content-Type":"application/json"}:{})},...(body?{body:JSON.stringify(body)}:{})});
     const result=await response.json().catch(()=>({}));if(!response.ok||!result.success)throw new Error(result.detail||result.error||"Financial dashboard request failed.");return result;
   }
 
@@ -460,6 +468,59 @@ footer{text-align:center;color:var(--muted);font-size:.85rem;padding:24px}
   const inr=paise=>new Intl.NumberFormat("en-IN",{style:"currency",currency:"INR",maximumFractionDigits:2}).format((Number(paise)||0)/100);
   function financeMetric(label,value){const el=document.createElement("article");el.className="notice";el.style.margin="6px 0";const t=document.createElement("small");t.className="muted";t.textContent=label;const v=document.createElement("strong");v.style.display="block";v.style.fontSize="1.2rem";v.textContent=value;el.append(t,v);return el;}
   function paintFinanceMetrics(id,items){const root=document.getElementById(id);root.innerHTML="";for(const [label,value] of items)root.append(financeMetric(label,value));}
+
+  let monthlyBusinessReportData=null;
+  const businessReportMonth=document.getElementById("businessReportMonth");
+  businessReportMonth.value=new Date().toLocaleDateString("en-CA",{timeZone:"Asia/Kolkata"}).slice(0,7);
+  async function loadMonthlyBusinessReport(){
+    const month=businessReportMonth.value,status=document.getElementById("businessReportStatus"),details=document.getElementById("businessReportDetails");
+    if(!/^\\d{4}-(0[1-9]|1[0-2])$/.test(month)){status.textContent="Choose a valid report month.";return;}
+    status.textContent="Generating "+month+" business report…";details.innerHTML="";
+    try{
+      const d=await financeApi(null,month),r=d.month_report;if(!r)throw new Error("Monthly report data was not returned.");
+      monthlyBusinessReportData=r;
+      paintFinanceMetrics("businessReportMetrics",[
+        ["Report month",r.month],["Delivered grocery orders",r.delivered_grocery_orders],["Delivered parcels",r.delivered_parcels],["Completed trips",r.completed_trips],
+        ["Delivery revenue",inr(r.delivery_revenue_paise)],["Grocery product value (separate)",inr(r.grocery_product_value_paise)],
+        ["Paid grocery delivery charges recorded",inr(r.paid_grocery_delivery_charges_paise)],
+        ["Rider payout cost accrued",inr(r.rider_payout_accrued_paise)],["Rider payouts actually settled this month",inr(r.rider_payout_settled_cash_paise)],
+        ["Pending payout balance for month's trips",inr(r.rider_payout_pending_paise)],
+        ["Fuel expenses",inr(r.fuel_paise)],["Maintenance expenses",inr(r.maintenance_paise)],["Other expenses",inr(r.other_expenses_paise)],
+        ["Total operating expenses",inr(r.expenses_paise)],["Estimated operating surplus",inr(r.estimated_operating_surplus_paise)]
+      ]);
+      const groups=[
+        ["Delivered grocery bookings",r.details.grocery_orders.map(x=>({date:x.booking_date,ref:x.id,description:"Grocery delivery charge",amount:x.delivery_fee_paise/100,status:x.payment_status||"payment status unknown",note:"Grocery goods value "+inr(x.product_value_paise)}))],
+        ["Delivered parcels",r.details.parcels.map(x=>({date:x.booking_date,ref:x.id,description:"Parcel delivery fee",amount:x.parcel_fee_paise/100,status:x.collection_status,note:"Collection is not separately tracked"}))],
+        ["Completed rider trips",r.details.trips.map(x=>({date:x.trip_date,ref:x.id,description:"Rider payout cost",amount:x.rider_payout_paise/100,status:"accrued",note:"Per completed trip"}))],
+        ["Operating expenses",r.details.expenses.map(x=>({date:x.expense_date,ref:x.id,description:x.note,amount:x.amount_paise/100,status:x.category,note:"Expense"}))],
+        ["Rider settlements paid this month",r.details.settlements.map(x=>({date:x.settlement_date,ref:x.trip_id,description:"Rider payout settlement (cash paid)",amount:x.amount_paise/100,status:"paid",note:x.payment_reference||""}))]
+      ];
+      for(const [heading,rows] of groups){
+        const section=document.createElement("section");section.style.margin="12px 0";
+        const title=document.createElement("h4");title.textContent=heading;section.append(title);
+        if(!rows.length){const empty=document.createElement("p");empty.className="muted";empty.textContent="No records.";section.append(empty);}
+        for(const x of rows){const line=document.createElement("p");line.className="muted";line.textContent=(x.date||"Date unavailable")+" • "+x.description+" • "+inr(Math.round(x.amount*100))+" • "+x.status+" • "+x.note+" • Ref "+String(x.ref).slice(0,8);section.append(line);}
+        details.append(section);
+      }
+      status.textContent="Report generated for "+month+". "+r.delivered_grocery_orders+" grocery deliveries, "+r.delivered_parcels+" parcels and "+r.completed_trips+" completed trips. Figures are from saved records.";
+    }catch(e){monthlyBusinessReportData=null;status.textContent=e.message||"Could not generate monthly report.";}
+  }
+  function downloadMonthlyBusinessReport(){
+    const status=document.getElementById("businessReportStatus"),r=monthlyBusinessReportData;
+    if(!r){status.textContent="Generate the monthly report before downloading.";return;}
+    const lines=[["Record type","Date","Reference","Description","Amount INR","Status / category","Notes"]];
+    for(const x of r.details.grocery_orders)lines.push(["Grocery delivery",x.booking_date,x.id,"Delivery charge",(x.delivery_fee_paise/100).toFixed(2),x.payment_status||"unknown","Product value "+(x.product_value_paise/100).toFixed(2)+" INR; not delivery revenue"]);
+    for(const x of r.details.parcels)lines.push(["Parcel",x.booking_date,x.id,"Parcel delivery fee",(x.parcel_fee_paise/100).toFixed(2),x.collection_status,"Parcel collection not separately tracked"]);
+    for(const x of r.details.trips)lines.push(["Rider payout cost",x.trip_date,x.id,"Completed trip payout",(x.rider_payout_paise/100).toFixed(2),"accrued","Grouped by scheduled trip date"]);
+    for(const x of r.details.expenses)lines.push(["Operating expense",x.expense_date,x.id,x.note,(x.amount_paise/100).toFixed(2),x.category,"Grouped by expense date"]);
+    for(const x of r.details.settlements)lines.push(["Rider settlement",x.settlement_date,x.trip_id,"Payout cash settlement",(x.amount_paise/100).toFixed(2),"paid",x.payment_reference||""]);
+    const csv="\\uFEFF"+lines.map(row=>row.map(csvCell).join(",")).join("\\r\\n");
+    const blob=new Blob([csv],{type:"text/csv;charset=utf-8"}),url=URL.createObjectURL(blob),a=document.createElement("a");
+    a.href=url;a.download="KSHETRA27-business-report-"+r.month+".csv";a.style.display="none";document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+    status.textContent="CSV prepared for "+r.month+". Rider settlements are shown separately and are not double-counted as a second expense.";
+  }
+  document.getElementById("generateBusinessReport").addEventListener("click",loadMonthlyBusinessReport);
+  document.getElementById("downloadBusinessReport").addEventListener("click",downloadMonthlyBusinessReport);
   async function loadAdminFinancials(){
     const status=document.getElementById("financeStatus");if(!status)return;status.textContent="Loading financial records…";
     try{
@@ -525,6 +586,7 @@ footer{text-align:center;color:var(--muted);font-size:.85rem;padding:24px}
         await loadAdminSupport();
         await loadAdminAccounts();
         await loadAdminFinancials();
+        await loadMonthlyBusinessReport();
         await loadAdminPayouts();
         await loadAdminRatings();
       }
