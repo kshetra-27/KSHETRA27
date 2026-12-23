@@ -80,6 +80,20 @@ footer{text-align:center;color:var(--muted);font-size:.85rem;padding:24px}
 </section>
 </div>
 
+<section class="card" id="adminPanel" hidden style="margin-top:18px">
+<h2>Administrator — delivery charges</h2>
+<p class="muted">Only approved KSHETRA27 administrators can change route charges. Enter the customer fee in rupees and enable the route only after the business approves the amount.</p>
+<div id="adminRateStatus" class="notice" aria-live="polite">Loading route charges…</div>
+<form id="rateForm">
+<label for="ratePickup">Pickup area</label><select id="ratePickup" required><option>Allagadda</option><option>Ahobilam</option></select>
+<label for="rateDelivery">Delivery area</label><select id="rateDelivery" required><option>Allagadda</option><option>Ahobilam</option></select>
+<label for="rateFee">Customer delivery charge (₹)</label><input id="rateFee" type="number" min="0" max="5000" step="1" required>
+<label><input id="rateEnabled" type="checkbox" style="width:auto;margin-right:8px"> Enable this route for checkout</label>
+<button type="submit" id="saveRateButton">Save route charge</button>
+</form>
+<div id="adminRateList" class="muted" aria-live="polite"></div>
+</section>
+
 <section class="card" style="margin-top:18px" id="groceries">
 <h2>🛒 Local shop catalogue</h2>
 <p class="muted">Products and prices will load from participating Allagadda and Ahobilam shops. Only shop-listed stock is shown here.</p>
@@ -112,7 +126,16 @@ footer{text-align:center;color:var(--muted);font-size:.85rem;padding:24px}
     document.getElementById("signedIn").hidden = !session;
     document.getElementById("userLabel").textContent = session ? "Signed in as " + (session.user.email || "customer") : "";
     document.getElementById("myOrders").hidden = !session;
-    if (session) await loadMyOrders();
+    const adminPanel = document.getElementById("adminPanel");
+    adminPanel.hidden = true;
+    if (session) {
+      await loadMyOrders();
+      const { data: profile } = await db.from("profiles").select("role").eq("id", session.user.id).maybeSingle();
+      if (profile?.role === "admin") {
+        adminPanel.hidden = false;
+        await loadAdminRates();
+      }
+    }
   }
 
   async function loadMyOrders() {
@@ -174,6 +197,60 @@ footer{text-align:center;color:var(--muted);font-size:.85rem;padding:24px}
 
   db.auth.onAuthStateChange(() => { refreshAccount(); });
   refreshAccount();
+
+  async function loadAdminRates() {
+    const status = document.getElementById("adminRateStatus");
+    const list = document.getElementById("adminRateList");
+    status.textContent = "Loading saved route charges…";
+    const { data: { session } } = await db.auth.getSession();
+    if (!session) { status.textContent = "Please sign in as an administrator."; return; }
+    try {
+      const response = await fetch(SUPABASE_URL + "/functions/v1/admin-delivery-rates", {
+        method: "GET",
+        headers: { "apikey": SUPABASE_PUBLISHABLE_KEY, "Authorization": "Bearer " + session.access_token }
+      });
+      const result = await response.json();
+      if (!response.ok || !result.success) {
+        status.textContent = result.error === "ADMIN_ACCESS_REQUIRED" ? "Administrator approval is required." : "Route charges could not be loaded.";
+        return;
+      }
+      status.textContent = "Route charges loaded. Disabled routes cannot accept orders.";
+      list.innerHTML = "";
+      for (const rate of (result.rates || [])) {
+        const row = document.createElement("p");
+        row.className = "notice";
+        row.textContent = rate.pickup_area + " → " + rate.delivery_area + " • ₹" +
+          (Number(rate.delivery_fee_paise || 0) / 100).toFixed(2) + " • " +
+          (rate.is_enabled ? "Enabled" : "Disabled");
+        list.append(row);
+      }
+    } catch (_error) {
+      status.textContent = "Could not connect to the administrator service.";
+    }
+  }
+
+  document.getElementById("rateForm").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const button = document.getElementById("saveRateButton");
+    const status = document.getElementById("adminRateStatus");
+    button.disabled = true;
+    status.textContent = "Saving route charge securely…";
+    const { data, error } = await db.functions.invoke("admin-delivery-rates", {
+      body: {
+        pickup_area: document.getElementById("ratePickup").value,
+        delivery_area: document.getElementById("rateDelivery").value,
+        delivery_fee_rupees: Number(document.getElementById("rateFee").value),
+        is_enabled: document.getElementById("rateEnabled").checked
+      }
+    });
+    button.disabled = false;
+    if (error || !data?.success) {
+      status.textContent = data?.error || error?.message || "Could not save route charge.";
+      return;
+    }
+    status.textContent = "Route charge saved.";
+    await loadAdminRates();
+  });
 
   async function loadProducts() {
     const status = document.getElementById("productStatus");
