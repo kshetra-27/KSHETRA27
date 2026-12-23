@@ -32,17 +32,17 @@ footer{text-align:center;color:var(--muted);font-size:.85rem;padding:24px}
 <section class="hero">
 <div class="eyebrow">Local delivery, made simpler</div>
 <h1>Your parcels.<br>Our route.</h1>
-<p>Connecting Allagadda and Ahobilam with local pickup and delivery. We aim to make better use of both directions of the rider journey.</p>
+<p>Grocery delivery from Allagadda to Ahobilam, return-trip parcels from Ahobilam to Allagadda, and local delivery within Allagadda.</p>
 <div class="pills"><span class="pill">Allagadda ⇄ Ahobilam</span><span class="pill">Approx. 25 km one way*</span><span class="pill">₹200 rider payout per completed round trip</span></div>
 </section>
 <div class="grid">
 <section class="card">
 <h2>Request a delivery</h2>
-<p class="muted">Visual prototype only. This form does not submit, save, or send your details.</p>
+<p class="muted">Request preview only. Online parcel booking is being prepared; this preview does not submit an order.</p>
 <form id="demoForm">
 <label for="from">Pickup area</label><select id="from"><option>Allagadda</option><option>Ahobilam</option></select>
 <label for="to">Delivery area</label><select id="to"><option>Ahobilam</option><option>Allagadda</option></select>
-<label for="kind">Parcel type</label><select id="kind"><option>Documents</option><option>Small parcel</option><option>Food / groceries</option><option>Other</option></select>
+<label for="kind">Parcel type</label><select id="kind"><option>Documents</option><option>Small parcel</option><option>Other</option></select>
 <label for="notes">Delivery notes (optional)</label><textarea id="notes" rows="2" placeholder="Brief description — do not enter private details"></textarea>
 <button type="submit">Preview request</button><p id="formMsg" class="muted" aria-live="polite"></p>
 </form>
@@ -60,6 +60,13 @@ footer{text-align:center;color:var(--muted);font-size:.85rem;padding:24px}
 <div id="myOrders" hidden style="margin-top:16px"><h3>My grocery orders</h3><div id="orderHistory" class="muted" aria-live="polite">Loading your orders…</div></div>
 </section>
 <section class="card">
+<h2>Customer delivery charges</h2>
+<p class="muted"><strong>Allagadda → Ahobilam:</strong> Grocery delivery ₹100. Parcel charges have three stages; letter cover starts at ₹40.</p>
+<p class="muted"><strong>Ahobilam → Allagadda:</strong> Return-trip parcels use the same three-stage parcel pricing. Letter cover starts at ₹40.</p>
+<p class="muted"><strong>Allagadda local:</strong> Minimum delivery charge ₹40.</p>
+<p class="muted">No Ahobilam local delivery. Parcel stage charges and waiting-time limits are still to be finalised.</p>
+</section>
+<section class="card">
 <h2>For delivery partners</h2>
 <p class="muted">Rider payout is ₹200 for one completed Allagadda → Ahobilam → Allagadda round trip (approximately 50 km). Payment is per completed trip, not per parcel or order.</p>
 <div class="notice"><strong>Confirmed rider payout: ₹200 per completed round trip.</strong> Allagadda → Ahobilam → Allagadda is approximately 50 km. The payout is fixed per trip, regardless of how many parcels are carried.</div>
@@ -67,7 +74,7 @@ footer{text-align:center;color:var(--muted);font-size:.85rem;padding:24px}
 <section class="card">
 <h2>How it works</h2>
 <div class="steps">
-<div class="step"><span class="num">1</span><div><strong>Request pickup</strong><div class="muted">Choose an eligible Allagadda–Ahobilam route.</div></div></div>
+<div class="step"><span class="num">1</span><div><strong>Request pickup</strong><div class="muted">Choose an available Allagadda route or an inter-town route. Ahobilam local delivery is not offered.</div></div></div>
 <div class="step"><span class="num">2</span><div><strong>Trip is planned</strong><div class="muted">Requests are grouped where practical on the scheduled trip.</div></div></div>
 <div class="step"><span class="num">3</span><div><strong>Rider delivers</strong><div class="muted">The parcel is handed to the intended recipient.</div></div></div>
 </div>
