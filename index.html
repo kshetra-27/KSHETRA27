@@ -183,7 +183,7 @@ footer{text-align:center;color:var(--muted);font-size:.85rem;padding:24px}
 <div id="adminRateList" class="muted" aria-live="polite"></div>
 <hr><h2>Parcel booking requests</h2><div id="adminParcelList" class="muted">Loading parcel requests…</div>
 <hr><h2>Customer ratings & feedback</h2>
-<p class="muted">All-time average ratings, rider summaries, recent customer comments and deliveries rated 1 or 2 stars.</p>
+<p class="muted">All-time average ratings, rider summaries, recent customer comments and deliveries rated 1 or 2 stars.</p><p class="muted">When you create a review or change its status, the customer receives an in-app notification. Admin response drafts and internal notes are not sent.</p>
 <div id="ratingsStatus" class="notice" aria-live="polite">Loading customer ratings…</div>
 <button type="button" id="refreshRatingsButton">Refresh ratings</button>
 <div class="grid" id="ratingsMetrics" style="margin-top:14px"></div>
@@ -318,7 +318,7 @@ footer{text-align:center;color:var(--muted);font-size:.85rem;padding:24px}
     const {data,error}=await db.from("customer_notifications").select("id,title,message,related_type,related_id,status,is_read,created_at").order("created_at",{ascending:false}).limit(30);
     if(error){list.textContent="Notifications could not be loaded.";return;}
     const unread=(data||[]).filter(n=>!n.is_read).length;count.textContent=unread?"("+unread+" unread)":"";
-    list.innerHTML="";if(!data?.length){list.textContent="No notifications yet. Updates will appear here when an order or parcel changes status.";return;}
+    list.innerHTML="";if(!data?.length){list.textContent="No notifications yet. Order, parcel and feedback-review updates will appear here.";return;}
     for(const n of data){
       const row=document.createElement("div");row.style.padding="10px 0";row.style.borderBottom="1px solid #eadfca";
       const title=document.createElement("strong");title.textContent=n.title+(n.is_read?"":" • NEW");
