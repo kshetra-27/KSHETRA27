@@ -412,6 +412,28 @@ footer{text-align:center;color:var(--muted);font-size:.85rem;padding:24px}
     const out=await res.json();button.disabled=false;
     msg.textContent=!res.ok||!out.success?(out.error||"Could not create trip."):"Trip assigned. Rider payout: ₹200 for the completed round trip.";
   });
+  function addRiderDeliveryForm(card,kind,bookingId){
+    const form=document.createElement("form");form.style.margin="10px 0";form.style.padding="10px";form.style.border="1px solid #ddd";form.style.borderRadius="8px";
+    const heading=document.createElement("strong");heading.textContent="Confirm delivery with customer PIN";
+    const name=document.createElement("input");name.required=true;name.maxLength=120;name.minLength=2;name.placeholder="Recipient full name";name.setAttribute("aria-label","Recipient full name");
+    const pin=document.createElement("input");pin.required=true;pin.inputMode="numeric";pin.pattern="[0-9]{6}";pin.maxLength=6;pin.placeholder="6-digit delivery PIN";pin.setAttribute("aria-label","6-digit delivery PIN");
+    const button=document.createElement("button");button.type="submit";button.textContent="Verify PIN & complete delivery";
+    const msg=document.createElement("p");msg.className="muted";msg.setAttribute("aria-live","polite");
+    form.append(heading,name,pin,button,msg);
+    form.addEventListener("submit",async event=>{
+      event.preventDefault();button.disabled=true;msg.textContent="Verifying customer PIN…";
+      try{
+        const {data:{session}}=await db.auth.getSession();
+        const response=await fetch(SUPABASE_URL+"/functions/v1/rider-delivery-confirmation",{method:"POST",headers:{apikey:SUPABASE_PUBLISHABLE_KEY,Authorization:"Bearer "+session.access_token,"Content-Type":"application/json"},body:JSON.stringify({kind,booking_id:bookingId,pin:pin.value.trim(),recipient_name:name.value.trim()})});
+        const result=await response.json();
+        if(!response.ok||!result.success){msg.textContent=result.error==="INVALID_DELIVERY_PIN"?"Incorrect PIN. Attempts remaining: "+(result.attempts_remaining??0):result.error==="PIN_ATTEMPTS_EXCEEDED"?"PIN locked after five incorrect attempts. Contact support.":result.error==="RIDER_NOT_ASSIGNED_TO_ACTIVE_TRIP"?"Start your assigned trip before confirming delivery.":(result.error||"Delivery confirmation failed.").replaceAll("_"," ");button.disabled=false;return;}
+        msg.textContent="Delivery confirmed at "+new Date(result.delivered_at).toLocaleString()+".";
+        await loadRiderTrips();
+      }catch(_){msg.textContent="Could not verify delivery. Try again.";button.disabled=false;}
+    });
+    card.append(form);
+  }
+
   async function loadRiderTrips(){
     const target=document.getElementById("riderTripsList");
     const {data:{session}}=await db.auth.getSession();
@@ -433,11 +455,13 @@ footer{text-align:center;color:var(--muted);font-size:.85rem;padding:24px}
           const names=(order.items||[]).map(x=>x.item_name+" × "+x.quantity+" "+(x.unit||"")).join(", ");
           item.textContent="Grocery "+order.id.slice(0,8).toUpperCase()+" • "+order.pickup_area+" → "+order.delivery_area+" • "+(names||"Items list unavailable")+" • Drop: "+order.delivery_address+" • Contact: "+order.customer_phone;
           card.append(item);
+          if(order.status!=="delivered"&&order.status!=="cancelled")addRiderDeliveryForm(card,"order",order.id);
         }
         for(const parcel of manifest.parcels){
           const item=document.createElement("p");item.className="muted";
           item.textContent="Parcel "+parcel.id.slice(0,8).toUpperCase()+" • "+parcel.parcel_stage+" • "+parcel.parcel_description+" • "+parcel.pickup_area+": "+parcel.pickup_address+" → "+parcel.delivery_area+": "+parcel.delivery_address+" • Recipient: "+parcel.recipient_name+" "+parcel.recipient_phone+" • Wait: "+parcel.waiting_minutes+" min";
           card.append(item);
+          if(parcel.status!=="delivered"&&parcel.status!=="cancelled")addRiderDeliveryForm(card,"parcel",parcel.id);
         }
         if(trip.status==="assigned"||trip.status==="started"){
           const button=document.createElement("button");button.type="button";button.textContent=trip.status==="assigned"?"Start trip":"Complete round trip";
