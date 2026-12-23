@@ -47,6 +47,17 @@ footer{text-align:center;color:var(--muted);font-size:.85rem;padding:24px}
 <button type="submit">Preview request</button><p id="formMsg" class="muted" aria-live="polite"></p>
 </form>
 </section>
+<section class="card" id="account">
+<h2>Customer account</h2>
+<p class="muted">Sign in using your email. KSHETRA27 will send you a secure sign-in link.</p>
+<form id="authForm">
+<label for="fullName">Name (for new customers)</label><input id="fullName" autocomplete="name" placeholder="Your name">
+<label for="email">Email address</label><input id="email" type="email" autocomplete="email" required placeholder="you@example.com">
+<button type="submit" id="authButton">Send sign-in link</button>
+<p id="authMsg" class="muted" aria-live="polite"></p>
+</form>
+<div id="signedIn" hidden><p class="muted" id="userLabel"></p><button type="button" id="signOutButton">Sign out</button></div>
+</section>
 <section class="card">
 <h2>For delivery partners</h2>
 <p class="muted">The operating plan is to assign a rider a trip and pay for the trip—not pay separately for every parcel carried on that assigned trip.</p>
@@ -69,32 +80,127 @@ footer{text-align:center;color:var(--muted);font-size:.85rem;padding:24px}
 </div>
 
 <section class="card" style="margin-top:18px" id="groceries">
-<h2>🛒 Shop Groceries</h2>
-<p class="muted">Browse everyday essentials. These are sample products and indicative demo prices only; local shop stock and final prices are not connected yet.</p>
-<div class="grid" id="productGrid">
-<div class="card"><strong>🍚 Rice (1 kg)</strong><p class="muted">Everyday grocery</p><strong>₹65</strong><br><button type="button" onclick="addItem('Rice (1 kg)',65)">Add to cart</button></div>
-<div class="card"><strong>🥛 Milk (500 ml)</strong><p class="muted">Dairy</p><strong>₹30</strong><br><button type="button" onclick="addItem('Milk (500 ml)',30)">Add to cart</button></div>
-<div class="card"><strong>🍞 Bread (1 pack)</strong><p class="muted">Bakery</p><strong>₹40</strong><br><button type="button" onclick="addItem('Bread (1 pack)',40)">Add to cart</button></div>
-<div class="card"><strong>🥚 Eggs (6)</strong><p class="muted">Daily essentials</p><strong>₹45</strong><br><button type="button" onclick="addItem('Eggs (6)',45)">Add to cart</button></div>
-<div class="card"><strong>🧅 Onion (1 kg)</strong><p class="muted">Vegetables</p><strong>₹40</strong><br><button type="button" onclick="addItem('Onion (1 kg)',40)">Add to cart</button></div>
-<div class="card"><strong>🥔 Potato (1 kg)</strong><p class="muted">Vegetables</p><strong>₹35</strong><br><button type="button" onclick="addItem('Potato (1 kg)',35)">Add to cart</button></div>
-<div class="card"><strong>🍅 Tomato (1 kg)</strong><p class="muted">Vegetables</p><strong>₹40</strong><br><button type="button" onclick="addItem('Tomato (1 kg)',40)">Add to cart</button></div>
-<div class="card"><strong>🫒 Cooking oil (1 L)</strong><p class="muted">Kitchen essentials</p><strong>₹150</strong><br><button type="button" onclick="addItem('Cooking oil (1 L)',150)">Add to cart</button></div>
-<div class="card"><strong>🍬 Sugar (1 kg)</strong><p class="muted">Kitchen essentials</p><strong>₹48</strong><br><button type="button" onclick="addItem('Sugar (1 kg)',48)">Add to cart</button></div>
-</div>
-<div class="notice" style="margin-top:16px"><strong>Your demo cart</strong><p id="cartItems" class="muted">No items added yet.</p><strong id="cartTotal">Total: ₹0</strong><br><button type="button" onclick="previewGroceryOrder()">Preview grocery order</button><p id="cartMsg" class="muted" aria-live="polite"></p></div>
-</section>\n<p class="notice" style="margin-top:18px"><strong>Prototype notice:</strong> This is not yet a live booking service. No customer data is collected. Live bookings, rider login, dispatch, database, tracking, notifications, delivery confirmation, payments, privacy/security controls and confirmed pricing still need to be implemented before public launch.</p>
+<h2>🛒 Local shop catalogue</h2>
+<p class="muted">Products and prices will load from participating Allagadda and Ahobilam shops. Only shop-listed stock is shown here.</p>
+<div id="productStatus" class="notice" aria-live="polite">Connecting to the live shop catalogue…</div>
+<div class="grid" id="productGrid"></div>
+<div class="notice" style="margin-top:16px"><strong>Cart preview</strong><p id="cartItems" class="muted">Your cart is empty.</p><strong id="cartTotal">Total: ₹0</strong><br><button type="button" id="checkoutButton">Continue</button><p id="cartMsg" class="muted" aria-live="polite">Checkout is not enabled yet. Your cart is only a local preview.</p></div>
+</section>
+<p class="notice" style="margin-top:18px"><strong>Prototype notice:</strong> This is not yet a live booking service. No customer data is collected. Live bookings, rider login, dispatch, database, tracking, notifications, delivery confirmation, payments, privacy/security controls and confirmed pricing still need to be implemented before public launch.</p>
 </main>
 <footer>© KSHETRA27 • Local delivery concept</footer>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.121.0"></script>
 <script>
-const cart = {};
-function addItem(name,price){cart[name]=(cart[name]||{price:price,qty:0});cart[name].qty++;renderCart();}
-function renderCart(){
- const names=Object.keys(cart);
- document.getElementById('cartItems').textContent=names.length?names.map(n=>n+' × '+cart[n].qty+' — ₹'+(cart[n].price*cart[n].qty)).join(' | '):'No items added yet.';
- document.getElementById('cartTotal').textContent='Total: ₹'+names.reduce((s,n)=>s+cart[n].price*cart[n].qty,0);
-}
-function previewGroceryOrder(){const names=Object.keys(cart);document.getElementById('cartMsg').textContent=names.length?'Demo only — your cart is not sent to a shop or saved. Live ordering will be connected later.':'Please add at least one item.';}
-document.getElementById('demoForm').addEventListener('submit',function(e){e.preventDefault();document.getElementById('formMsg').textContent='Preview only — no request was sent or stored.';});
+(() => {
+  const SUPABASE_URL = "https://lxkoianiwbmuflpmcsrs.supabase.co";
+  const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_c5A-gkcreqSBBsmi88Gw2g_bHcZonpn";
+  const { createClient } = window.supabase;
+  const db = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY);
+  const cart = new Map();
+  const money = (paise) => "₹" + (Number(paise || 0) / 100).toFixed(2);
+
+  async function refreshAccount() {
+    const { data: { session } } = await db.auth.getSession();
+    document.getElementById("authForm").hidden = !!session;
+    document.getElementById("signedIn").hidden = !session;
+    document.getElementById("userLabel").textContent = session ? "Signed in as " + (session.user.email || "customer") : "";
+  }
+
+  document.getElementById("authForm").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const button = document.getElementById("authButton");
+    const msg = document.getElementById("authMsg");
+    button.disabled = true;
+    msg.textContent = "Sending your secure sign-in link…";
+    const email = document.getElementById("email").value.trim();
+    const fullName = document.getElementById("fullName").value.trim();
+    const { error } = await db.auth.signInWithOtp({
+      email,
+      options: {
+        emailRedirectTo: window.location.href.split("#")[0],
+        data: fullName ? { full_name: fullName } : {}
+      }
+    });
+    msg.textContent = error ? error.message : "Check your email for the sign-in link. If it does not arrive, the site URL may need to be added to Supabase Auth redirect settings.";
+    button.disabled = false;
+  });
+
+  document.getElementById("signOutButton").addEventListener("click", async () => {
+    const { error } = await db.auth.signOut();
+    document.getElementById("authMsg").textContent = error ? error.message : "You are signed out.";
+    await refreshAccount();
+  });
+
+  db.auth.onAuthStateChange(() => { refreshAccount(); });
+  refreshAccount();
+
+  async function loadProducts() {
+    const status = document.getElementById("productStatus");
+    const grid = document.getElementById("productGrid");
+    const { data, error } = await db.from("products")
+      .select("id,name,category,unit,price_paise,stock_quantity,shops!inner(name,area)")
+      .eq("is_available", true)
+      .gt("stock_quantity", 0)
+      .eq("shops.is_active", true)
+      .order("name");
+    if (error) {
+      status.textContent = "The shop catalogue could not be loaded. Please try again later.";
+      return;
+    }
+    if (!data || data.length === 0) {
+      status.textContent = "No participating shops have published products yet. We will show real shop items here once shops are onboarded.";
+      return;
+    }
+    status.textContent = data.length + " available product(s) from participating local shops.";
+    grid.innerHTML = "";
+    for (const product of data) {
+      const card = document.createElement("article");
+      card.className = "card";
+      const title = document.createElement("strong");
+      title.textContent = product.name;
+      const detail = document.createElement("p");
+      detail.className = "muted";
+      detail.textContent = product.category + " • " + product.unit + " • " + product.shops.name + " (" + product.shops.area + ")";
+      const price = document.createElement("strong");
+      price.textContent = money(product.price_paise);
+      const add = document.createElement("button");
+      add.type = "button";
+      add.textContent = "Add to cart";
+      add.addEventListener("click", () => addToCart(product));
+      card.append(title, detail, price, document.createElement("br"), add);
+      grid.append(card);
+    }
+  }
+
+  function addToCart(product) {
+    const current = cart.get(product.id) || { product, qty: 0 };
+    current.qty += 1;
+    cart.set(product.id, current);
+    renderCart();
+  }
+
+  function renderCart() {
+    const entries = Array.from(cart.values());
+    document.getElementById("cartItems").textContent = entries.length
+      ? entries.map(x => x.product.name + " × " + x.qty).join(" | ")
+      : "Your cart is empty.";
+    const total = entries.reduce((sum, x) => sum + Number(x.product.price_paise) * x.qty, 0);
+    document.getElementById("cartTotal").textContent = "Total: " + money(total);
+  }
+
+  document.getElementById("checkoutButton").addEventListener("click", () => {
+    const msg = document.getElementById("cartMsg");
+    msg.textContent = cart.size
+      ? "Your cart preview is ready, but checkout is not enabled. No order has been placed or sent to a shop."
+      : "Add products from a participating shop first.";
+  });
+
+  document.getElementById("demoForm").addEventListener("submit", function(event) {
+    event.preventDefault();
+    document.getElementById("formMsg").textContent = "Preview only — no delivery request was sent or stored.";
+  });
+
+  loadProducts();
+})();
 </script>
 </body></html>
