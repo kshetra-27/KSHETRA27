@@ -156,7 +156,15 @@ footer{text-align:center;color:var(--muted);font-size:.85rem;padding:24px}
 </div>
 
 <section class="card" id="adminPanel" hidden style="margin-top:18px">
-<h2>Administrator — delivery charges</h2>
+<h2>KSHETRA27 Operations Dashboard</h2>
+<p class="muted">Live overview of scheduled trips, rider activity, grocery orders and parcel requests. Refresh to fetch the latest data.</p>
+<div id="opsStatus" class="notice" aria-live="polite">Loading operations dashboard…</div>
+<button type="button" id="refreshOpsButton">Refresh operations</button>
+<div class="grid" id="opsMetrics" style="margin-top:14px"></div>
+<h3 style="margin-top:22px">Rider trips</h3><div id="opsTrips" class="muted">Loading trips…</div>
+<h3 style="margin-top:22px">Recent grocery orders</h3><div id="opsOrders" class="muted">Loading orders…</div>
+<h3 style="margin-top:22px">Recent parcel requests</h3><div id="opsParcels" class="muted">Loading parcel requests…</div>
+<hr><h2>Administrator — delivery charges</h2>
 <p class="muted">Only approved KSHETRA27 administrators can change route charges. Enter the customer fee in rupees and enable the route only after the business approves the amount.</p>
 <div id="adminRateStatus" class="notice" aria-live="polite">Loading route charges…</div>
 <form id="rateForm">
@@ -259,6 +267,7 @@ footer{text-align:center;color:var(--muted);font-size:.85rem;padding:24px}
         await loadRiderApplications();
         await loadApprovedRiders();
         document.getElementById("adminApplicationsPanel").hidden = false;
+        await loadOperationsDashboard();
         await loadAdminRates();
         await loadShopApplications();
         await loadAdminParcels();
@@ -527,6 +536,37 @@ footer{text-align:center;color:var(--muted);font-size:.85rem;padding:24px}
     msg.textContent=error?"Product could not be published. Check the price and stock values.":"Product published to your shop catalogue.";
     if(!error){document.getElementById("productForm").reset();await loadOwnerProducts();await loadProducts();}
   });
+
+  async function loadOperationsDashboard(){
+    const status=document.getElementById("opsStatus");
+    const metrics=document.getElementById("opsMetrics");
+    status.textContent="Loading secure operations data…";
+    const {data:{session}}=await db.auth.getSession();
+    if(!session){status.textContent="Please sign in as an administrator.";return;}
+    try{
+      const response=await fetch(SUPABASE_URL+"/functions/v1/admin-operations-dashboard",{headers:{apikey:SUPABASE_PUBLISHABLE_KEY,Authorization:"Bearer "+session.access_token}});
+      const result=await response.json();
+      if(!response.ok||!result.success){status.textContent=result.error==="ADMIN_ACCESS_REQUIRED"?"Administrator access required.":"Operations data could not be loaded.";return;}
+      status.textContent="Updated "+new Date(result.generated_at).toLocaleString()+". GPS appears only when a rider has actively shared a recent location.";
+      metrics.innerHTML="";
+      const metricItems=[["Active trips",result.metrics.active_trips],["Grocery orders today",result.metrics.todays_orders],["Open parcel requests",result.metrics.open_parcels]];
+      for(const [label,value] of metricItems){const card=document.createElement("article");card.className="card";const strong=document.createElement("strong");strong.style.fontSize="1.8rem";strong.textContent=String(value);const caption=document.createElement("p");caption.className="muted";caption.textContent=label;card.append(strong,caption);metrics.append(card);}
+      const renderRows=(id,rows,empty,fields)=>{
+        const root=document.getElementById(id);root.innerHTML="";
+        if(!rows?.length){root.textContent=empty;return;}
+        for(const row of rows){const item=document.createElement("article");item.className="notice";item.style.margin="8px 0";
+          const title=document.createElement("strong");title.textContent=fields.title(row);item.append(title);
+          const detail=document.createElement("p");detail.className="muted";detail.style.margin="5px 0";detail.textContent=fields.detail(row);item.append(detail);
+          if(fields.extra){const extra=fields.extra(row);if(extra){const x=document.createElement("a");x.href=extra;x.target="_blank";x.rel="noopener noreferrer";x.textContent="View latest rider location";item.append(x);}}
+          root.append(item);
+        }
+      };
+      renderRows("opsTrips",result.trips,"No trips have been scheduled yet.",{title:t=>(t.rider?.name||"Rider")+" • "+t.origin_area+" → "+t.destination_area,detail:t=>new Date(t.scheduled_at).toLocaleString()+" • "+t.status+" • payout ₹"+(Number(t.rider_payout_paise||0)/100).toFixed(0)+(t.rider?.phone?" • "+t.rider.phone:""),extra:t=>t.live_location?"https://www.google.com/maps?q="+encodeURIComponent(t.live_location.latitude+","+t.live_location.longitude):null});
+      renderRows("opsOrders",result.orders,"No grocery orders have been placed yet.",{title:o=>"Order "+o.id.slice(0,8)+" • "+o.status,detail:o=>o.pickup_area+" → "+o.delivery_area+" • ₹"+(Number(o.total_paise||0)/100).toFixed(2)+" • payment "+o.payment_status+" • "+new Date(o.created_at).toLocaleString()});
+      renderRows("opsParcels",result.parcels,"No parcel requests have been received yet.",{title:p=>"Parcel "+p.id.slice(0,8)+" • "+p.status,detail:p=>p.pickup_area+" → "+p.delivery_area+" • "+p.parcel_stage+" • "+(p.quoted_fee_paise==null?"fee pending":"₹"+(Number(p.quoted_fee_paise)/100).toFixed(2))+" • "+new Date(p.created_at).toLocaleString()});
+    }catch(_){status.textContent="Could not connect to the operations dashboard.";}
+  }
+  document.getElementById("refreshOpsButton").addEventListener("click",loadOperationsDashboard);
 
   async function loadAdminRates() {
     const status = document.getElementById("adminRateStatus");
